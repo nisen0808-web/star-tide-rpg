@@ -1,5 +1,7 @@
 # 潮汐引擎接口说明
 
+需要让居民、商店和角色随世界时间演化时，请参阅[动态世界接入指南](WORLD.md)。`WorldSession` 管理玩家行动和回执，`projectLocation` 把世界中的地点转换为下面使用的 `MapDef`。
+
 引擎只认一个对象：`GameDef`（定义在 `src/engine/types.ts`）。换一个游戏，就是换一份 `GameDef`。
 
 ```ts

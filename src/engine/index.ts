@@ -14,3 +14,7 @@ export { ShopScene } from './shop';
 export { COL, FONT, drawText, drawWindow, wrapText } from './ui';
 
 export { TideField, type FieldState, type FieldResult, type Goods, type Commission } from './field';
+export type { WorldPort, WorldIntent, WorldReceipt, WorldView, WorldItem, WorldShop, WorldGoods, Place } from './world-types';
+export { WorldSession, browserJournal, type WorldJournal, type Settlement } from './world-session';
+export { DurableWorldPort, WorldHttpError, type DurableWorldOptions } from './world-http';
+export { projectLocation, type WorldLayout } from './world-map';

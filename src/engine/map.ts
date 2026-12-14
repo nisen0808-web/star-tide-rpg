@@ -44,6 +44,8 @@ export class MapScene implements Scene {
   player: Walker = { x: 0, y: 0, fx: 0, fy: 0, dir: 'down' };
   followers: Walker[] = [];
   private moveT = 1;
+  /** Normalized step interpolation for alternate world renderers. */
+  get stepProgress() { return this.moveT; }
   private walkClock = 0;
   /** 剧情正在接管主角移动 */
   private scripted = false;

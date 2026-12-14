@@ -1,14 +1,15 @@
 # 潮汐引擎 · Tide Engine
 
-**面向浏览器的 2D 日式 RPG 引擎，使用 TypeScript 和 Canvas 开发。**
+**一套支持动态世界的浏览器 2D RPG 引擎。** 潮汐引擎用 TypeScript 和 Canvas 处理地图、输入、剧情与战斗。[Phyrex World Engine](https://github.com/nisen0808-web/Phyrex/tree/8e504905e2f9e9bd1d1b61c6a5828c1ef5fe816e/world-engine) 推进世界时间，模拟居民和经济，处理角色行动、交易和装备。两者通过同一套玩家接口协作。
 
 玩家在岔路口选择走山道，你可以用 `api.battle()` 触发一场回合制战斗。选择走水路，就用 `api.action()` 运行你编写的限时渡河挑战。两条路线可以写在同一段事件脚本里，引擎负责场景切换和输入处理，脚本拿到结果后继续剧情。
 
-[快速开始](#快速开始) · [引擎接口](docs/ENGINE.md) · [实时挑战示例](#写一段实时挑战) · [独立接入 TideField](#独立接入-tidefield) · [MIT 许可](LICENSE)
+[快速开始](#快速开始) · [运行动态世界](#运行动态世界) · [世界接口与联机](docs/WORLD.md) · [引擎接口](docs/ENGINE.md) · [实时挑战示例](#写一段实时挑战) · [独立接入 TideField](#独立接入-tidefield) · [许可](#许可)
 
 | 开发目标 | 从哪里开始 |
 | --- | --- |
 | 从头做一款 RPG | 从 [`GameDef`](docs/ENGINE.md#gamedef) 定义角色、地图、战斗规则和开场剧情，复用 [`src/engine/`](src/engine/) |
+| 让世界在玩家停留时继续变化 | 通过 [`WorldSession`](src/engine/world-session.ts) 提交行动，在 [`projectLocation`](src/engine/world-map.ts) 中将居民和相邻地点映射为地图事件 |
 | 给已有游戏增加委托、交易或装备强化 | 单独引入 [`TideField`](src/engine/field.ts)，保留自己的渲染、输入和战斗逻辑 |
 
 ## 快速开始
@@ -24,6 +25,21 @@ npm run dev
 
 默认入口 [`src/main.ts`](src/main.ts) 会加载仓库附赠的[示例游戏](#附赠示例)。想先试着改一处，可以打开 [`src/game/index.ts`](src/game/index.ts)，修改 `title`，保存后查看标题画面。开始自己的项目时，给 `saveKey` 换一个独立的值，避免同一域名下的游戏共用存档。
 
+## 运行动态世界
+
+完成上面的克隆和依赖安装后，在仓库根目录运行以下命令。只使用单机 RPG 功能时可以跳过这一步。
+
+```bash
+git submodule update --init vendor/Phyrex
+npm run build:living
+```
+
+用电脑浏览器打开 `dist-living/index.html`，即可离线进入 **《雾帆港 · 守灯人》**。在港口工作、买外衣、去棕榈湾采草，再到回声洞挑战星帷鳐。点亮航灯后，重新打开页面，检查背包里的罗盘和岛上居民的变化。
+
+按 **E** 推进委托，**1–6** 打开常用功能，**WASD** 或点击地面移动。试炼中长按 **J** 连击、**K** 释放潮涌，白圈收拢时按空格闪避。
+
+同一页面也可以连接已运行的世界服务。[接入说明](docs/WORLD.md) 包含服务配置、指令恢复、测试方法和本地存档的适用范围。
+
 ## 引擎模块
 
 | 模块 | 功能 | 源码 |
@@ -34,6 +50,7 @@ npm run dev
 | 实时场景 | `api.action()` 按固定时间步长运行，自定义判定与绘制。默认 60 Hz，支持 30–240 Hz，窗口失焦时暂停 | [action.ts](src/engine/action.ts) |
 | 队伍与存档 | 管理成员成长、背包和装备。三个存档位保存在当前浏览器的 `localStorage` 中 | [state.ts](src/engine/state.ts) · [menu.ts](src/engine/menu.ts) |
 | 委托与养成 | 记录任务进度和分支选择，处理奖励、交易、伙伴出战与装备强化 | [field.ts](src/engine/field.ts) |
+| 动态世界 | 读取角色、居民、资源和商店，提交行动，查询回执。支持浏览器本地模拟与远程世界 | [world-types.ts](src/engine/world-types.ts) · [world-session.ts](src/engine/world-session.ts) · [world-http.ts](src/engine/world-http.ts) |
 | 美术与声音 | 通过 `ArtProvider` 绘制地图、角色、立绘和分镜，用 Web Audio 合成配乐和音效 | [types.ts](src/engine/types.ts) · [audio.ts](src/engine/audio.ts) |
 
 ### 接入自己的游戏
@@ -124,6 +141,9 @@ await api.say(result === 'win' ? '锁开了。' : '再试一次吧。');
 | `npm run build` | 类型检查并打包为单个 `dist/index.html`，可离线打开 |
 | `npm run build:multi` | 分开打包代码与素材，将 `dist-multi/` 部署到静态服务器 |
 | `npm run build:field` | 构建可独立加载的 TideField 脚本 |
+| `npm run build:living` | 构建带世界模拟的单文件示例，需要先初始化 Phyrex 子模块 |
+| `npm run test:world` | 检查两端世界状态一致性、指令恢复和真实 HTTP 接口 |
+| `npm run test:living` | 运行离线与联机浏览器测试，需要 [Playwright 和 Chromium](docs/WORLD.md#自动测试) |
 | `npm run test:core` | 检查类型、实时动作、委托、存档和独立脚本的一致性 |
 | `npm run assets:check` | 按[素材清单](assets.manifest.json)检查 `src/assets/` 中的图片 |
 
@@ -154,4 +174,4 @@ await api.say(result === 'win' ? '锁开了。' : '再试一次吧。');
 
 ## 许可
 
-代码采用 [MIT 许可](LICENSE)。
+本仓库自有代码采用 [MIT 许可](LICENSE)。`vendor/Phyrex` 引用独立维护的上游仓库，相关代码适用上游的许可条款。

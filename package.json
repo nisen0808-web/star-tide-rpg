@@ -3,9 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "潮汐引擎（Tide Engine）与原创中文科幻 RPG《星潮遗歌》第一章",
+  "description": "潮汐引擎（Tide Engine）· 浏览器 2D RPG、实时战斗与 Phyrex 动态世界模拟",
   "scripts": {
     "dev": "vite",
+    "build:living": "npm run typecheck && node scripts/build-living.mjs",
+    "test:living": "npm run build:living && node tests/local-worker.mjs && node tests/living.mjs && node tests/online-living.mjs",
+    "test:world": "npm run typecheck && node tests/kernel-parity.mjs && node tests/world-session.mjs && node tests/world-http.mjs",
     "build": "tsc --noEmit && vite build",
     "build:multi": "tsc --noEmit && vite build --mode multi --outDir dist-multi",
     "assets:check": "node scripts/check-assets.mjs",
@@ -19,9 +22,9 @@
     "test:core": "npm run typecheck && npm run test:action && npm run test:field"
   },
   "devDependencies": {
+    "esbuild": "0.21.5",
     "typescript": "^5.6.0",
     "vite": "^5.4.0",
     "vite-plugin-singlefile": "^2.0.2"
   }
 }
-
