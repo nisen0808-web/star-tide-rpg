@@ -1,8 +1,0 @@
-node_modules
-dist
-dist-multi
-*.log
-.DS_Store
-dist-field
-dev-local
-dist-living
