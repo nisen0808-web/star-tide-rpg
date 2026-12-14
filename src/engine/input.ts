@@ -1,6 +1,10 @@
 // 潮汐引擎 · 输入（键盘 + 触屏虚拟按键）
 
-export type Action = 'up' | 'down' | 'left' | 'right' | 'confirm' | 'cancel';
+export type Direction = 'up' | 'down' | 'left' | 'right';
+export type CombatButton = Direction | 'attack' | 'heavy' | 'skill' | 'ultimate' | 'dodge'
+  | 'guard' | 'jump' | 'sprint' | 'interact';
+export type Action = CombatButton | 'confirm' | 'cancel' | 'pause';
+export type Bindings = Readonly<Record<string, Action>>;
 
 const KEYMAP: Record<string, Action> = {
   ArrowUp: 'up',
@@ -22,6 +26,8 @@ const KEYMAP: Record<string, Action> = {
 };
 
 export class Input {
+  private map: Bindings = KEYMAP;
+  private sources = new Map<string, Action>();
   private held = new Map<Action, number>();
   private edge = new Set<Action>();
   private rep = new Set<Action>();
@@ -30,17 +36,30 @@ export class Input {
 
   constructor(target: Window) {
     target.addEventListener('keydown', (e) => {
-      const a = KEYMAP[e.code];
+      if (e.metaKey || e.altKey || e.ctrlKey) return;
+      const a = this.map[e.code];
       if (!a) return;
       e.preventDefault();
       this.gesture();
-      if (!e.repeat) this.press(a);
+      if (!e.repeat) this.press(a, e.code);
     });
     target.addEventListener('keyup', (e) => {
-      const a = KEYMAP[e.code];
-      if (a) this.release(a);
+      const a = this.sources.get(e.code);
+      if (a) this.release(a, e.code);
     });
-    target.addEventListener('blur', () => this.held.clear());
+    target.addEventListener('blur', () => this.clear());
+  }
+
+  /** 不把确认剧情的按键带入战斗，也不把格挡或攻击带回菜单。 */
+  useBindings(map: Bindings = KEYMAP) {
+    if (this.map === map) return;
+    this.clear();
+    this.map = map;
+  }
+  clear() {
+    this.sources.clear();
+    this.held.clear();
+    this.endFrame();
   }
 
   private gesture() {
@@ -51,15 +70,18 @@ export class Input {
     }
   }
 
-  press(a: Action) {
+  press(a: Action, source = 'pad:' + a) {
     this.gesture();
+    this.sources.set(source, a);
     if (!this.held.has(a)) {
       this.held.set(a, 0);
       this.edge.add(a);
       this.rep.add(a);
     }
   }
-  release(a: Action) {
+  release(a: Action, source = 'pad:' + a) {
+    this.sources.delete(source);
+    for (const held of this.sources.values()) if (held === a) return;
     this.held.delete(a);
   }
   /** 点一下（触屏点画面 = 确认） */
@@ -96,3 +118,4 @@ export class Input {
     this.rep.clear();
   }
 }
+

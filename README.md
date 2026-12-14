@@ -6,6 +6,12 @@
 
 > 接手开发或补美术，先读 `AGENTS.md`；引擎接口见 `docs/ENGINE.md`；素材规格见 `ASSETS.md` 和 `assets.manifest.json`。
 
+## 新增实时挑战和委托
+
+在汐栖镇南码头东侧找珠婆婆，可以接「逐浪采晶」。新游戏开场结束后，向上走三格，再往右五格，面对她按 Enter。20 秒内至少采集 8 颗潮晶，碰到三次红浪会提前结束。键盘左右换道，空格或 X 跳浪，Esc 暂停。暂停时按 Enter 继续，按 X 撤离。第一次通过获得 30 潮币和潮晶印，再次参加可以练习。原有地图路线、队伍和回合制剧情不变。
+
+新增的 `api.action()` 可以在事件中插入实时环节。任务、互斥选择、领取、交易、同伴与装备强化由 `TideField` 处理。接入方式见 [引擎文档](docs/ENGINE.md#实时动作与委托)。
+
 ## 运行
 
 ```bash
@@ -13,6 +19,8 @@ npm install
 npm run dev      # 本地开发，热更新
 npm run build          # 类型检查 + 打包，产物是单个 dist/index.html，双击即可游玩
 npm run build:multi    # 多文件打包（素材很多时用），产物在 dist-multi/
+npm run test:core      # 类型检查、动作控制、委托、存档、独立脚本一致性
+npm run build:field    # 生成 dist-field/tide-field.js，供其他 Canvas 项目使用
 npm run assets:check   # 对照清单检查 src/assets/ 里的图片
 ```
 
@@ -97,3 +105,4 @@ script: async (api) => {
 ## 许可
 
 代码以 MIT 许可发布，见 LICENSE。
+

@@ -3,3 +3,6 @@ dist
 dist-multi
 *.log
 .DS_Store
+dist-field
+dev-local
+

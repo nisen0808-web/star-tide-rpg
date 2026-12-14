@@ -9,6 +9,7 @@ import { ChoiceScene, MessageScene, type SayOpts } from './ui';
 import { createMember, healAll } from './state';
 import { BattleScene, type BattleOpts, type BattleResult } from './battle';
 import { ShopScene } from './shop';
+import { runAction, type ActionController, type ActionOptions, type ActionResult } from './action';
 import { PanelScene, GameOverScene } from './scenes';
 
 export class ScriptAPI {
@@ -112,6 +113,14 @@ export class ScriptAPI {
     healAll(this.game.def, this.state);
   }
 
+  /** 只在当前地图交互时启动。调用者按结果决定奖励、失败或撤离。 */
+  action<R extends string = 'win' | 'lose'>(
+    create: () => ActionController<R>, options: ActionOptions = {},
+  ): Promise<ActionResult<R>> {
+    if (this.game.top !== this.scene) return Promise.resolve('aborted');
+    return runAction(this.game, create, options);
+  }
+
   async battle(enemies: string[], o: BattleOpts = {}): Promise<BattleResult> {
     const g = this.game;
     const prevMusic = g.audio.current;
@@ -150,3 +159,4 @@ export class ScriptAPI {
     await p.finished;
   }
 }
+

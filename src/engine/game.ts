@@ -1,6 +1,6 @@
 // 潮汐引擎 · 主循环与场景栈
 
-import { Input } from './input';
+import { Input, type Bindings } from './input';
 import { AudioSys } from './audio';
 import { GameState, loadSettings, resolveSystem, resolveTerms, type Settings } from './state';
 import type { GameDef, SystemDef, Terms } from './types';
@@ -15,6 +15,12 @@ export const ART_SCALE = 2;
 export interface Scene {
   update(dt: number): void;
   draw(ctx: CanvasRenderingContext2D): void;
+  /** 仅在栈顶时生效。不指定时沿用原地图键位。 */
+  readonly bindings?: Bindings;
+  /** 点击以逻辑分辨率传递，消费后不再触发默认确认。 */
+  onTap?(x: number, y: number): boolean;
+  onSuspend?(reason: 'cover' | 'blur'): void;
+  onRemove?(): void;
   /** 不透明场景会挡住下面所有场景，下面的就不用画了 */
   opaque?: boolean;
 }
@@ -56,6 +62,14 @@ export class Game {
     mount.appendChild(this.canvas);
     this.ctx = this.canvas.getContext('2d')!;
     this.input = new Input(window);
+    const blur = () => {
+      this.input.clear();
+      this.top?.onSuspend?.('blur');
+    };
+    window.addEventListener('blur', blur);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) blur();
+    });
     this.terms = resolveTerms(def);
     this.system = resolveSystem(def);
     this.settings = loadSettings(def);
@@ -65,6 +79,11 @@ export class Game {
     this.input.onFirstGesture = () => this.audio.unlock();
     this.canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      if (e.button !== 0) return;
+      if (this.top?.onTap) {
+        const r = this.canvas.getBoundingClientRect();
+        if (this.top.onTap((e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height)) return;
+      }
       this.input.tap('confirm');
     });
     this.canvas.addEventListener('contextmenu', (e) => {
@@ -116,8 +135,7 @@ export class Game {
         tm.resolve();
       }
     }
-    const top = this.scenes[this.scenes.length - 1];
-    top?.update(dt);
+    this.top?.update(dt);
     this.input.endFrame();
     this.render();
   }
@@ -148,19 +166,27 @@ export class Game {
     }
   }
 
+  get top(): Scene | undefined {
+    return this.scenes[this.scenes.length - 1];
+  }
   push(s: Scene) {
+    this.top?.onSuspend?.('cover');
     this.scenes.push(s);
+    this.input.useBindings(s.bindings);
   }
   pop(s?: Scene) {
-    if (!s) this.scenes.pop();
-    else {
-      const i = this.scenes.indexOf(s);
-      if (i >= 0) this.scenes.splice(i, 1);
-    }
+    const i = s ? this.scenes.lastIndexOf(s) : this.scenes.length - 1;
+    if (i < 0) return;
+    const [removed] = this.scenes.splice(i, 1);
+    this.input.useBindings(this.top?.bindings);
+    removed.onRemove?.();
   }
   /** 清空场景栈，换成一个新场景 */
   reset(s: Scene) {
+    const old = this.scenes;
     this.scenes = [s];
+    this.input.useBindings(s.bindings);
+    for (let i = old.length - 1; i >= 0; i--) if (old[i] !== s) old[i].onRemove?.();
   }
 
   wait(sec: number): Promise<void> {
@@ -180,3 +206,4 @@ export class Game {
     await this.tween(sec, (k) => (this.fade = from * (1 - easeInOut(k))));
   }
 }
+

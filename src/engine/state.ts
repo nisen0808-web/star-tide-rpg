@@ -1,3 +1,4 @@
+import { TideField, type FieldState } from './field';
 // 潮汐引擎 · 存档数据与队伍数值
 
 import type { GameDef, Stats, StatKey, ItemDef, SystemDef, Terms } from './types';
@@ -47,6 +48,7 @@ export const STAT_KEYS: StatKey[] = ['hp', 'mp', 'atk', 'def', 'mag', 'res', 'sp
 export const MAX_LEVEL = 30;
 
 export class GameState {
+  field:FieldState = TideField.restore();
   party: Member[] = [];
   inventory: Record<string, number> = {};
   gold = 0;
@@ -184,6 +186,7 @@ export function loadGame(def: GameDef, slot: number): GameState | null {
     const data = JSON.parse(raw);
     const s = new GameState();
     Object.assign(s, data.state);
+    s.field = TideField.restore(data.state?.field);
     if (!def.maps[s.map]) return null;
     return s;
   } catch {
@@ -235,3 +238,5 @@ export function formatTime(sec: number): string {
   const s = Math.floor(sec % 60);
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
+
+

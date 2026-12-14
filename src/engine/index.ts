@@ -6,7 +6,11 @@ export { GameState, createMember, statsOf, healAll, saveGame, loadGame, type Mem
 export { ScriptAPI } from './script';
 export { MapScene } from './map';
 export { BattleScene } from './battle';
+export { runAction, type ActionResult, type ActionController, type ActionControls, type ActionOptions } from './action';
+export { type CombatButton, type Bindings } from './input';
 export { TitleScene, PanelScene, GameOverScene } from './scenes';
 export { MenuScene } from './menu';
 export { ShopScene } from './shop';
 export { COL, FONT, drawText, drawWindow, wrapText } from './ui';
+
+export { TideField, type FieldState, type FieldResult, type Goods, type Commission } from './field';

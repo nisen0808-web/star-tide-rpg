@@ -4,6 +4,7 @@
 import type { EntityDef, MapDef } from '../engine/types';
 import type { ScriptAPI } from '../engine/script';
 import type { GameState } from '../engine/state';
+import { surfTrial } from './surf';
 
 // ---------------- 画格工具 ----------------
 
@@ -180,6 +181,8 @@ const town: MapDef = {
     { id: 'boat', x: 19, y: 19, w: 3, h: 2, prop: 'boat' },
 
     // 镇民
+    // 码头东侧的选做试炼，不占用去钟楼或调查舱体的路。
+    { id: 'surf_keeper', x: 21, y: 17, sprite: 'granny', dir: 'left', script: surfTrial },
     {
       id: 'mayor',
       x: 17,
@@ -622,5 +625,6 @@ export async function intro(api: ScriptAPI) {
   api.join('jun', 1);
   api.sfx('levelup');
   await api.say('钧加入了队伍。');
-  await api.say('【提示】方向键移动，确认键对话与调查，取消键打开菜单。\n先去镇子北边的钟楼，找霍伯镇长问问情况吧。');
+  await api.say('【提示】方向键移动，确认键对话与调查，取消键打开菜单。\n去北边钟楼找霍伯镇长。想试试逐浪采晶，也可以先去码头东边找珠婆婆。');
 }
+

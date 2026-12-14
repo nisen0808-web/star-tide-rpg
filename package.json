@@ -11,7 +11,12 @@
     "assets:check": "node scripts/check-assets.mjs",
     "test:smoke": "node tests/smoke.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:field": "node scripts/build-field.mjs",
+    "test:action": "node tests/action.mjs",
+    "test:field": "node scripts/build-field.mjs && node tests/field.mjs",
+    "test:surf": "node tests/surf.mjs",
+    "test:core": "npm run typecheck && npm run test:action && npm run test:field"
   },
   "devDependencies": {
     "typescript": "^5.6.0",
@@ -19,3 +24,4 @@
     "vite-plugin-singlefile": "^2.0.2"
   }
 }
+
