@@ -4,7 +4,7 @@
 
 玩家在岔路口选择走山道，你可以用 `api.battle()` 触发一场回合制战斗。选择走水路，就用 `api.action()` 运行你编写的限时渡河挑战。两条路线可以写在同一段事件脚本里，引擎负责场景切换和输入处理，脚本拿到结果后继续剧情。
 
-[快速开始](#快速开始) · [运行动态世界](#运行动态世界) · [世界接口与联机](docs/WORLD.md) · [引擎接口](docs/ENGINE.md) · [实时挑战示例](#写一段实时挑战) · [独立接入 TideField](#独立接入-tidefield) · [试玩《星潮遗歌》](https://nisen0808-web.github.io/star-tide-rpg/) · [许可](#许可)
+[快速开始](#快速开始) · [运行动态世界](#运行动态世界) · [世界接口与联机](docs/WORLD.md) · [引擎接口](docs/ENGINE.md) · [实时挑战示例](#写一段实时挑战) · [独立接入 TideField](#独立接入-tidefield) · [试玩《雾港》](https://nisen0808-web.github.io/star-tide-rpg/fog-harbor/) · [许可](#许可)
 
 | 开发目标 | 从哪里开始 |
 | --- | --- |
@@ -23,7 +23,7 @@ npm ci
 npm run dev
 ```
 
-默认入口 [`src/main.ts`](src/main.ts) 会加载仓库附赠的[示例游戏](#附赠示例)。想先试着改一处，可以打开 [`src/game/index.ts`](src/game/index.ts)，修改 `title`，保存后查看标题画面。开始自己的项目时，给 `saveKey` 换一个独立的值，避免同一域名下的游戏共用存档。
+默认入口 [`src/main.ts`](src/main.ts) 会加载[本地示例《星潮遗歌》](#本地开发示例)。想先试着改一处，可以打开 [`src/game/index.ts`](src/game/index.ts)，修改 `title`，保存后查看标题画面。开始自己的项目时，给 `saveKey` 换一个独立的值，避免同一域名下的游戏共用存档。
 
 ## 运行动态世界
 
@@ -151,9 +151,17 @@ await api.say(result === 'win' ? '锁开了。' : '再试一次吧。');
 
 ## 附赠示例
 
+**[在线游玩《雾港》](https://nisen0808-web.github.io/star-tide-rpg/fog-harbor/)** · 电脑和手机浏览器均可直接打开，无需下载。
+
+《雾港》是一款由潮汐引擎驱动的城市生存游戏。你在一间陌生的屋子里醒来，搜集物资，选择住处，建造储物柜。外出探索时，留守的居民会继续在基地工作。
+
+[查看《雾港》生存手册](https://nisen0808-web.github.io/star-tide-rpg/fog-harbor/#guide)
+
+## 本地开发示例
+
 [直接游玩《星潮遗歌》第一章](https://nisen0808-web.github.io/star-tide-rpg/) · 浏览器打开即可开始，无需下载或登录。存档保存在当前浏览器中。
 
-**《星潮遗歌》第一章「早到的星潮」** 是随仓库附送的原创中文科幻 RPG。游戏内容集中在 [`src/game/`](src/game/)，可作为开发参考。示例使用 Canvas 绘制占位美术，按[素材规格](ASSETS.md)放入图片并重新构建即可替换。
+**《星潮遗歌》第一章「早到的星潮」** 是本地开发时默认启动的原创中文科幻 RPG。游戏内容集中在 [`src/game/`](src/game/)，可作为开发参考。示例使用 Canvas 绘制占位美术，按[素材规格](ASSETS.md)放入图片并重新构建即可替换。
 
 <details>
 <summary>展开查看示例内容、操作和「逐浪采晶」支线</summary>
