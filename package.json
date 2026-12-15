@@ -1,7 +1,7 @@
 {
   "name": "tide-engine",
   "version": "0.2.0",
-  "description": "Tide Engine Â· TypeScript browser RPG engine and world adapters",
+  "description": "Tide Engine · TypeScript browser RPG engine and world adapters",
   "private": true,
   "type": "module",
   "sideEffects": false,
@@ -29,7 +29,7 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "esbuild": "0.28.0",
+    "esbuild": "0.28.2",
     "typescript": "5.9.3"
   },
   "engines": {
