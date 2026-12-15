@@ -1,0 +1,38 @@
+{
+  "name": "tide-engine",
+  "version": "0.2.0",
+  "description": "Tide Engine Â· TypeScript browser RPG engine and world adapters",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "build": "npm run check:boundaries && tsc && node scripts/build.mjs",
+    "build:field": "node scripts/build-field.mjs",
+    "test:api": "tsc --strict --noEmit --module NodeNext --target ES2022 tests/public-api.ts && node tests/public-api.mjs",
+    "test:action": "node tests/action.mjs",
+    "test:field": "npm run build:field && node tests/field.mjs",
+    "test:world": "node tests/world-session.mjs && node tests/world-http.mjs",
+    "test": "npm run build && npm run test:api && npm run test:action && npm run test:field && npm run test:world && node tests/scroll-audio.mjs && node tests/docs.mjs",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.0",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

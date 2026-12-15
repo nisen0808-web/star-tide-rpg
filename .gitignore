@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-field/
+.cache/
+*.log
+*.tgz
+.DS_Store
