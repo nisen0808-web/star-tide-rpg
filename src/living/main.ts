@@ -18,7 +18,8 @@ const desc:Record<string,string>={
   'storage_write_failed':'本地保存失败。请检查存储空间后刷新重试。','invalid_journal':'行动记录受损，请关闭此标签后重新打开，核对背包和位置后再继续。',
   'auth_required':'登录已失效，请刷新后重新连接。','network_error':'连接中断。请恢复连接后查询原指令。','timeout':'等待超时，请查询原指令。',
   'worker_failed':'无法加载小岛，请检查浏览器是否允许后台工作线程。','storage_blocked':'存档被占用，请关闭重复窗口后刷新。',
-  'incompatible_save':'存档版本不兼容，请用原版本打开。','expired_receipt':'此回执已过期，请关闭当前标签后重新打开并查看背包。',
+  'incompatible_save':'存档版本不兼容，请用原版本打开。','expired_receipt':'此回执已过期。请核对当前进度，原行动不会重发。',
+  'command_not_found':'未查到回执，请核对当前进度。原行动不会重发。','character_limit':'角色数量已达上限，可选择重新开局。',
   'awaiting_receipt':'正在等待世界结算，请稍后查询回执。','rate_limited':'操作过于频繁，请稍后重试。','bag_full':'请先腾出一个背包位置。',
   'invalid_endpoint':'请通过 HTTPS 或本机地址连接。','player_forbidden':'该令牌无法使用此角色。','world_not_found':'没有找到这个世界。',
 };
@@ -31,6 +32,7 @@ type Do=()=>void;
 type Row=[label:string,detail:string,action:string,run?:Do];
 type Hint=[headline:string,body:string,label:string,run:Do,step:number];
 let session:WorldSession, scene:IslandScene, state:IslandView;
+let local:LocalPort|undefined;
 let active=false, applying=false, fighting=false, polling=false, loaded=false, playable=false;
 let toastTimer=0, refreshTimer=0;
 let next:Do=()=>{};
@@ -132,9 +134,22 @@ function logPanel(){
   panel('岛上见闻',body,rows);
 }
 const work=()=>void send('work'), rest=()=>void send('rest');
+function reconcile(){
+  const id=session.unresolved;
+  if(!id || !session.canDismiss)return;
+  panel('核对上次行动','回执缺失不代表行动失败。请先查看背包、潮币和位置。解除等待只会移除本页的待查记录，不会撤销或重复上次行动。',[
+    ['查看背包','当前持有 '+state.character!.resources.currency+' 潮币','查看',itemsPanel],
+    ['再次查询','仅查询原行动的回执','查询',()=>void send('resume')],
+    ['已核对进度','解除等待后可自行发起新行动','解除等待',()=>{
+      try { session.dismissMissing(id);render(state); }
+      catch(e){ notify(errorText(e)); }
+    }],
+  ]);
+}
 function hint(v:IslandView):Hint{
   const s=v.island,hero=v.character!,site=v.location?.id;
-  if(session.unresolved)return ['确认上一条行动','结果未确认前暂停新操作。','查询回执',()=>void send('resume'),0];
+  if(session.canDismiss)return ['核对上次行动','没有收到回执。先核对背包、潮币和位置。','核对进度',reconcile,0];
+  if(session.unresolved)return ['确认上一条行动','可以查看背包和航图。查询不会重发行动。','查询回执',()=>void send('resume'),0];
   if(s&&hero.stats.energy<8)return ['恢复体力','稍事休息，再继续探索。','休息',rest,0];
   if(!s)return ['世界正在演化','通过航图移动，与附近的居民互动。','查看航图',mapPanel,0];
   const home=to('island_village');
@@ -166,11 +181,36 @@ function hint(v:IslandView):Hint{
   if(site!=='island_village')return ['最后一程','带着海萤草和辉矿回到雾帆港。','返航',home,5];
   return ['重燃港口航灯','消耗 3 株海萤草和 3 份辉矿。','点亮航灯',()=>void send('light_beacon'),5];
 }
+function showRecovery(v:IslandView) {
+  const mode = $('recover');
+  mode.replaceChildren();
+  if (!local) return;
+  const add=(label:string, action:'succeed'|'restart')=>{
+    const button=document.createElement('button');
+    button.className='row';button.textContent=label;
+    button.onclick=async()=>{
+      if (applying || !local || playable || state.revision!==v.revision) return;
+      if (action==='restart' && !window.confirm('将备份当前小岛，覆盖上一次恢复备份，并从第一天重新开始。确定吗？'))return;
+      applying=true;
+      try {
+        await local.recover(v.revision,action);
+        browserJournal(sessionStorage,'island:1').save(null);
+        location.reload();
+      } catch(e){ text('loading',errorText(e)); applying=false; }
+    };
+    mode.append(button);
+  };
+  add('新旅人接班 · 保留小岛和任务进度','succeed');
+  add('重新开局 · 从第一天开始','restart');
+}
 function render(v:IslandView){
   state=v;
   if(!v.location||!v.character||v.player.controlMode!=='character'||v.character.status!=='alive'){
     playable=false;next=()=>{};close();
-    show('hud',false);show('load',true);text('loading','当前没有活动角色。请先在世界控制台创建或切换存活角色，再重新进入。');return;
+    show('hud',false);show('load',true);
+    text('loading',local?'旅程结束了。接班的旅人从港口出发，不继承上一位旅人的背包。':
+      '当前没有活动角色。请先在世界控制台创建或切换存活角色，再重新进入。');
+    showRecovery(v);return;
   }
   playable=true;
   if(!loaded){scene=makeScene(v,$('mount'),ui);loaded=true;}
@@ -205,6 +245,7 @@ function report(type:string,r:Settlement){
 }
 async function send(type:string,payload:Record<string,unknown>={}){
   if(applying||fighting||!playable)return;
+  if(session.unresolved && type!=='resume'){notify('请先确认上一条行动。');return;}
   if(active)close();
   applying=true;lock();
   const was=state.island?.lit;
@@ -250,7 +291,6 @@ async function trial(){
 }
 function ui(what:string,p?:Place){
   if(!playable||applying||fighting)return;
-  if(session.unresolved){void send('resume');return;}
   if(what==='talk'&&p){talk(p);return;}
   if(what==='travel'&&p){travel(p);return;}
   const options:Record<string,Do>={next,work,rest,shop:shopPanel,bag:itemsPanel,map:mapPanel,log:logPanel};
@@ -285,13 +325,14 @@ function setupControls(){
 async function start(port:WorldPort,scope:string) {
   session=new WorldSession(port,browserJournal(sessionStorage,scope));
   const v=await session.refresh() as IslandView;
-  if(!v.character||!v.location||v.character.status!=='alive'||v.player.controlMode!=='character')throw Error('no_character');
+  if(online&&(!v.character||!v.location||v.character.status!=='alive'||v.player.controlMode!=='character'))throw Error('no_character');
   render(v);
+  if(!playable)return;
   if(session.unresolved)notify('上次行动尚未确认，请先查询回执。');
   else if(v.island?.catchUp)notify('离开期间，小岛又演化了 '+v.island.catchUp+' 步。');
   clearInterval(refreshTimer);
   refreshTimer=window.setInterval(async()=>{
-    if(polling||applying||fighting||active||document.hidden||session.unresolved)return;
+    if(!playable||polling||applying||fighting||active||document.hidden||session.unresolved)return;
     polling=true;
     try{
       const changed=await session.refresh();
@@ -302,7 +343,7 @@ async function start(port:WorldPort,scope:string) {
 }
 setupControls();
 if(!online){
-  void Promise.resolve().then(()=>start(new LocalPort(),'island:1')).catch(e=>{
+  void Promise.resolve().then(()=>start(local=new LocalPort(),'island:1')).catch(e=>{
     show('load',true);text('loading',errorText(e)+'\n请在电脑浏览器中打开，并允许本地存储。');
   });
 } else {

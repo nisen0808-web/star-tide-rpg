@@ -174,8 +174,30 @@ try {
   assert.equal(again.tick, resumed.tick);
   assert.equal(again.island.catchUp, 0);
   await refreshed.close();
-  assert.deepEqual(errors, []);
   console.log('Worker: offline catch-up capped at six ticks and committed once');
+
+  // Keep a second tab open while the first receipt ages out. The award
+  // bypasses the kernel's own command log and exercises the worker alone.
+  const older = await boot();
+  const writer = await boot();
+  const start = await older.read();
+  await writer.rpc('recover', {revision:start.revision,mode:'restart'}, 'character_active');
+  for(let i=0;i<513;i++) await writer.send(intent('light_beacon'),'rejected');
+  await older.rpc('receipt', light.id,'world_changed_in_other_tab');
+  await older.rpc('submit', intent('rest'),'world_changed_in_other_tab');
+  await older.close();
+  const tail = await writer.read();
+  await writer.close();
+  const reloaded = await boot();
+  await reloaded.rpc('receipt', light.id,'expired_receipt');
+  await reloaded.rpc('submit', light,'expired_receipt');
+  await reloaded.rpc('submit', buy,'expired_receipt');
+  const final = await reloaded.read();
+  assert.equal(final.revision,tail.revision);
+  assert.deepEqual(compasses(final),compasses(tail));
+  await reloaded.close();
+  assert.deepEqual(errors, []);
+  console.log('Worker: stale tab and evicted command replay blocked after 513 writes and reload');
 } finally {
   await browser?.close();
   await rm(blank, { force: true });

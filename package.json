@@ -6,6 +6,10 @@
   "description": "潮汐引擎（Tide Engine）· 浏览器 2D RPG、实时战斗与 Phyrex 动态世界模拟",
   "scripts": {
     "dev": "vite",
+    "build:fog": "node scripts/build-fog.mjs",
+    "test:fog": "npm run build:fog && node tests/harbor-menu.mjs && node tests/harbor-logic.cjs",
+    "test:fog:play": "npm run build:fog && node tests/harbor-play.cjs && node tests/harbor-challenge.cjs",
+    "test:chapter": "node tests/battle-regressions.mjs && node tests/chapter-ending.mjs",
     "build:living": "npm run typecheck && node scripts/build-living.mjs",
     "test:living": "npm run build:living && node tests/local-worker.mjs && node tests/living.mjs && node tests/online-living.mjs",
     "test:world": "npm run typecheck && node tests/kernel-parity.mjs && node tests/world-session.mjs && node tests/world-http.mjs",

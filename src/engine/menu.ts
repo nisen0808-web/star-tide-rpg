@@ -6,7 +6,7 @@ import type { MapScene } from './map';
 import type { ItemDef, SkillDef } from './types';
 import { COL, UIScene, drawBar, drawFace, drawText, drawWindow, wrapText, type ListItem, type ListWidget } from './ui';
 import { EQUIP_SLOTS, SLOT_NAMES, STAT_KEYS, canEquip, expToNext, formatTime, saveGame, saveSettings, statsOf, type EquipSlot, type Member } from './state';
-import { SAVE_SLOTS, TitleScene, slotItems } from './scenes';
+import { TitleScene, slotItems } from './scenes';
 
 type View = 'main' | 'items' | 'skills' | 'equip' | 'status' | 'combo' | 'save' | 'settings';
 
@@ -486,5 +486,3 @@ export class MenuScene extends UIScene {
 }
 
 export type { ListWidget };
-void H;
-void SAVE_SLOTS;

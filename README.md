@@ -155,7 +155,9 @@ await api.say(result === 'win' ? '锁开了。' : '再试一次吧。');
 
 《雾港》是一款由潮汐引擎驱动的城市生存游戏。你在一间陌生的屋子里醒来，搜集物资，选择住处，建造储物柜。外出探索时，留守的居民会继续在基地工作。
 
-[查看《雾港》生存手册](https://nisen0808-web.github.io/star-tide-rpg/fog-harbor/#guide)
+主选单第四项「港区挑战」提供两种独立挑战。主选单的「存档管理」可清空当前浏览器中的《雾港》进度和纪录。云端值守期间请先取回存档。清空后可在当前提示框内撤销。
+
+[《雾港》维护代码、构建和试玩测试](fog-harbor/README.md) · [查看《雾港》生存手册](https://nisen0808-web.github.io/star-tide-rpg/fog-harbor/#guide)
 
 ## 本地开发示例
 

@@ -52,6 +52,26 @@ function pass(api){
 }
 s.field=pass(F);
 assert(saveGame(def,s,2));assert.deepEqual(loadGame(def,2).field,s.field);
+const {slotInfo}=require('../src/engine/state.ts');
+const persist=window.localStorage.setItem;
+const old=mem.get('test:2');
+window.localStorage.setItem=()=>{throw Error('quota');};
+for(const gold of [500,999]){
+  s.gold=gold;s.playTime=gold;
+  assert.equal(saveGame(def,s,2),false);
+  assert.equal(loadGame(def,2).gold,gold);
+  assert.equal(slotInfo(def,2).playTime,gold);
+  assert.equal(mem.get('test:2'),old);
+}
+assert.equal(saveGame(def,s,3),false);
+assert.equal(loadGame(def,3).gold,999);
+window.localStorage.setItem=persist;
+s.gold=123;
+assert(saveGame(def,s,2));
+assert.equal(loadGame(def,2).gold,123);
+mem.set('test:2',old); // Simulate a write by another tab.
+assert.equal(loadGame(def,2).gold,JSON.parse(old).state.gold);
+assert.equal(loadGame(def,3).gold,999);
 const js=readFileSync(new URL('../dist-field/tide-field.js',import.meta.url),'utf8');
 const host=new Function(js+'\nreturn TideField;')();
 assert.deepEqual(pass(host),s.field);

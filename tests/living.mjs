@@ -83,6 +83,43 @@ try{
   await waitFor(()=>by('#veil').isVisible(),'equipment');
   assert.match(await by('#list').innerText(),/潮汐罗盘\s*· 已装备/);
   assert.match(await by('#list').innerText(),/帆布外衣\s*· 已装备/);
+  // Isolated save fixture. Trigger both inactive-character paths in the real
+  // page and require an explicit choice before the world can be changed.
+  async function endJourney() {
+    await page.evaluate(()=>new Promise((resolve,reject)=>{
+      const request=indexedDB.open('phyrex.tide.lantern.1');
+      request.onerror=()=>reject(request.error);
+      request.onsuccess=()=>{
+        const db=request.result;
+        const tx=db.transaction('checkpoint','readwrite');
+        const store=tx.objectStore('checkpoint');
+        const q=store.get('island');
+        q.onsuccess=()=>{
+          const save=JSON.parse(q.result.text), p=save.world.players.byId.observer;
+          save.world.entities[p.activeEntityId].status='dead';
+          p.status='dead';save.rev++;
+          store.put({rev:save.rev,text:JSON.stringify(save)},'island');
+        };
+        tx.oncomplete=()=>{db.close();resolve();};
+        tx.onabort=()=>reject(tx.error);
+      };
+    }));
+    await page.reload();
+    await waitFor(()=>by('#recover button').first().isVisible(),'local recovery choices');
+    assert(!await by('#hud').isVisible());
+  }
+  await endJourney();
+  await by('#recover button').first().dispatchEvent('click');
+  await promptIs('自由探索');
+  assert.equal(await by('#money').innerText(),'10');
+  await endJourney();
+  page.once('dialog',dialog=>dialog.dismiss());
+  await by('#recover button').last().dispatchEvent('click');
+  assert(await by('#recover button').first().isVisible());
+  page.once('dialog',dialog=>dialog.accept());
+  await by('#recover button').last().dispatchEvent('click');
+  await promptIs('码头工作');
+  assert.match(await by('#date').innerText(),/第 1 日/);
   assert.deepEqual(errors,[]);
-  console.log('Living Island OK | offline browser, real-time trial, quest, equipment, reload');
+  console.log('Living Island OK | offline browser, real-time trial, quest, equipment, reload, succession and restart');
 }finally{await browser.close();}

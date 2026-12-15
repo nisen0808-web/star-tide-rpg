@@ -547,6 +547,8 @@ const cave: MapDef = {
         api.healAll();
         api.setMap('town', 18, 7, 'up');
         api.music('calm');
+        // 分镜在地图上方，黑幕在所有场景上方。与开场一样，推入分镜的同时揭开黑幕。
+        void api.fadeIn(0.8);
         await api.panels([
           [{ art: 'p_dawn', rect: [140, 60, 1000, 600], caption: '钟芯装回去的那一刻，潮钟响了。潮蚀兽像退潮一样，一只接一只沉回了海里。', from: 'fade' }],
           [{ art: 'p_door', rect: [140, 60, 1000, 600], caption: '而在东边的洞窟深处，那扇门还开着一条缝。门后的东西，认得弥音。', from: 'fade' }],

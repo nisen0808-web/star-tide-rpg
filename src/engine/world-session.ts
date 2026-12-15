@@ -33,11 +33,13 @@ export type Settlement = {type:string; receipt:WorldReceipt; view:WorldView; suc
 export class WorldSession {
   private pending:WorldIntent|null;
   private busy = false;
+  private missing = false;
   private last?:WorldView;
   constructor(private port:WorldPort, private journal?:WorldJournal, private intervalMs = 400) {
     this.pending = journal?.load() ?? null;
   }
   get unresolved() { return this.pending?.id; }
+  get canDismiss() { return !this.busy && this.missing && !!this.pending; }
   get sending() { return this.busy; }
   get current() { return this.last; }
   async refresh():Promise<WorldView> {
@@ -53,6 +55,7 @@ export class WorldSession {
   private remember(input:WorldIntent|null) {
     this.journal?.save(input);
     this.pending = input;
+    this.missing = false;
   }
   async act(type:string, payload:Record<string,unknown> = {}):Promise<Settlement> {
     if (this.busy || this.pending) throw Error('pending_command');
@@ -60,30 +63,33 @@ export class WorldSession {
     this.remember({id, type, payload:structuredClone(payload)});
     return this.resolve(true);
   }
-  /** Explicit recovery only. If the server confirms no such command, retry the exact same input. */
+  /** Recovery is read-only. A 404 could mean an old receipt was evicted. */
   async resume():Promise<Settlement> {
     if (this.busy || !this.pending) throw Error(this.busy ? 'pending_command' : 'no_command');
     return this.resolve(false);
   }
+  /** Explicit local acknowledgement after the player checks the refreshed world.
+   * Never cancel, repeat or infer the result of the original operation. */
+  dismissMissing(id:string) {
+    if (!this.canDismiss || id !== this.pending?.id) throw Error('pending_command');
+    this.remember(null);
+  }
   private async resolve(first:boolean):Promise<Settlement> {
     const cmd = this.pending!;
     this.busy = true;
+    this.missing = false;
     try {
       let r:WorldReceipt;
-      let submitting = first;
       try {
-        if(first) r = await this.port.submit(cmd);
-        else {
-          try { r = await this.port.receipt(cmd.id); }
-          catch (e) {
-            if (!(e instanceof WorldHttpError && e.status===404 && e.code==='command_not_found')) throw e;
-            submitting = true;
-            r = await this.port.submit(cmd);
-          }
-        }
+        r = first ? await this.port.submit(cmd) : await this.port.receipt(cmd.id);
       } catch(e) {
-        // A retry after a confirmed 404 may also be definitively refused.
-        if(submitting && e instanceof WorldHttpError &&
+        if (!first && e instanceof WorldHttpError &&
+          ((e.status === 404 && e.code === 'command_not_found') ||
+           (e.status === 410 && e.code === 'expired_receipt'))) {
+          await this.refresh();
+          this.missing = true;
+        }
+        if(first && e instanceof WorldHttpError &&
           ([400,401,403,404,413,422,429].includes(e.status) ||
            (e.status===409 && e.code==='world_revision_changed')))
           this.remember(null);

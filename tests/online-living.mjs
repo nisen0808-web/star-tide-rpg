@@ -82,7 +82,7 @@ try {
   });
   const by = selector => page.locator(selector);
   const row = name => by('#list .row').filter({ hasText: name }).first();
-  const menu = key => by('#hud [data-ui="' + key + '"]');
+  const menu = key => by('#actions [data-ui="' + key + '"]');
   const view = () => phyrex.playerStateView(world, revision, playerId);
   async function assertPrivate() {
     const clean = await page.evaluate(async secret => {
@@ -144,6 +144,32 @@ try {
   await menu('bag').click();
   assert.match(await by('#list').innerText(), /帆布外衣\s*· 已装备/);
   assert.equal(inbox.size, 4);
+  // An old pending purchase is missing from this test server. Viewing
+  // inventory, travelling menus or querying the receipt must not send a POST.
+  const key='tide:pending:1:'+JSON.stringify([origin,worldId,playerId]);
+  await page.evaluate(k=>sessionStorage.setItem(k,JSON.stringify({
+    id:'tide-'+crypto.randomUUID(),type:'buy_item',payload:{shopId:'island_village',definitionId:'cloth_robe'},
+  })),key);
+  const calls=[];
+  page.on('request',r=>{if(r.url().includes('/commands'))calls.push(r.method());});
+  await page.reload();
+  await login();
+  for(const [item,heading] of [['bag','随身背包'],['map','航图'],['log','岛上见闻']]){
+    await menu(item).click();
+    assert((await by('#heading').innerText()).includes(heading));
+    await by('#back').click();
+  }
+  await menu('work').click();
+  assert.deepEqual(calls,[]);
+  await menu('next').click();
+  await page.waitForFunction(()=>document.querySelector('#primary').innerText==='核对进度');
+  assert.deepEqual(calls,['GET']);
+  assert(await page.evaluate(k=>sessionStorage.getItem(k),key));
+  await menu('next').click();
+  await row('已核对进度').click();
+  assert.equal(await page.evaluate(k=>sessionStorage.getItem(k),key),null);
+  assert.deepEqual(calls,['GET']);
+  assert.equal(inbox.size,4);
   assert.deepEqual(errors, []);
   console.log('Living Island online OK | loopback login, trade, gear, travel, idle refresh, reconnect and credential isolation');
 } finally {

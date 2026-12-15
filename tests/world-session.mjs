@@ -66,25 +66,40 @@ assert.deepEqual(transmissions, [['POST', { id, type: 'move', payload: { locatio
 assert.equal(records.size, 0);
 await assert.rejects(retry.resume(), /no_command/);
 
-// Only an authenticated command_not_found permits resubmitting the exact frozen intent.
+// A receipt lookup never admits a replacement purchase, even after eviction.
 const original = { id: 'receipt-a', type: 'buy_item', payload: { shopId: 'market', definitionId: 'coat', quantity: 1 } };
 journal().save(original);
 for (const [code, status] of [['world_not_found', 404], ['auth_required', 401], ['timeout', 0], ['service_unavailable', 503]]) {
   const uncertain = fresh({ ...once, receipt: async () => { throw new WorldHttpError(code, status); } });
   await assert.rejects(uncertain.resume(), { code, status });
+  assert.throws(()=>uncertain.dismissMissing(original.id), /pending_command/);
   assert.deepEqual(journal().load(), original);
   assert(!uncertain.sending);
 }
-const replay = [];
-const missing = fresh({
-  receipt: async key => { assert.equal(key, original.id); throw new WorldHttpError('command_not_found', 404); },
-  submit: async cmd => { replay.push(cmd); return applied(cmd.id); },
+for (const [code,status] of [['command_not_found',404],['expired_receipt',410]]) {
+  journal().save(original);
+  const missing = fresh({ ...once,
+    receipt: async key => { assert.equal(key, original.id); throw new WorldHttpError(code,status); },
+  });
+  assert.throws(()=>missing.dismissMissing(original.id), /pending_command/);
+  await assert.rejects(missing.resume(), {code,status});
+  assert.deepEqual(missing.current,view());
+  assert.deepEqual(journal().load(),original);
+  assert.throws(()=>missing.dismissMissing('different'), /pending_command/);
+  await assert.rejects(missing.act('buy_item'), /pending_command/);
+  missing.dismissMissing(original.id);
+  assert.equal(records.size,0);
+}
+journal().save(original);
+const unavailable = fresh({...once,
+  receipt: async () => { throw new WorldHttpError('command_not_found',404); },
+  read: async () => { throw new WorldHttpError('network_error'); },
 });
-assert((await missing.resume()).success);
-assert.deepEqual(replay, [original]);
-assert.equal(records.size, 0);
+await assert.rejects(unavailable.resume(), {code:'network_error'});
+assert.throws(()=>unavailable.dismissMissing(original.id), /pending_command/);
+assert.deepEqual(journal().load(),original);
+journal().save(null);
 
-// An initial network failure plus a confirmed absence permits one retry with the same ID.
 // Only a definite pre-admission refusal unlocks the journal; a conflicting ID stays locked.
 for (const [code, status, locked] of [
   ['invalid_command', 422, false],
@@ -94,22 +109,14 @@ for (const [code, status, locked] of [
 ]) {
   const attempts = [];
   const unavailable = fresh({
-    submit: async cmd => { attempts.push(cmd); throw new WorldHttpError('network_error'); },
+    submit: async cmd => { attempts.push(cmd); throw new WorldHttpError(code,status); },
   });
-  await assert.rejects(unavailable.act('work'), { code: 'network_error' });
-  const saved = journal().load();
-  const reloaded = fresh({
-    receipt: async key => {
-      assert.equal(key, saved.id);
-      throw new WorldHttpError('command_not_found', 404);
-    },
-    submit: async cmd => { attempts.push(cmd); throw new WorldHttpError(code, status); },
-  });
-  await assert.rejects(reloaded.resume(), { code, status });
-  assert.deepEqual(attempts, [saved, saved]);
+  await assert.rejects(unavailable.act('work'), { code,status });
+  assert.equal(attempts.length,1);
+  const [saved] = attempts;
   assert.deepEqual(journal().load(), locked ? saved : null);
-  assert.equal(reloaded.unresolved, locked ? saved.id : undefined);
-  assert(!reloaded.sending);
+  assert.equal(unavailable.unresolved, locked ? saved.id : undefined);
+  assert(!unavailable.sending);
   journal().save(null);
 }
 
@@ -171,4 +178,4 @@ for (const change of [
   await assert.rejects(broken.act('train'), /pending_command/);
   journal().save(null);
 }
-console.log('WorldSession: admission, reload, exact-ID retry, committed rejection, journal, stale reads and malformed receipts OK');
+console.log('WorldSession: admission, reload, read-only recovery, expired IDs, committed rejection, journal, stale reads and malformed receipts OK');

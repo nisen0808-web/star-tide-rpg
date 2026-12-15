@@ -26,6 +26,7 @@ export class LocalPort implements WorldPort {
       this.requests.delete(data.key);
       if(data.ok)q.ok(data.data);
       else if(data.error==='world_changed_in_other_tab')q.fail(new WorldHttpError('world_revision_changed',409));
+      else if(data.error==='expired_receipt')q.fail(new WorldHttpError('expired_receipt',410));
       else q.fail(data.error==='command_not_found'?new WorldHttpError('command_not_found',404):Error(data.error));
     };
   }
@@ -41,4 +42,7 @@ export class LocalPort implements WorldPort {
   read(){return this.request<IslandView>('read');}
   receipt(id:string){return this.request<WorldReceipt>('receipt',id);}
   submit(input:WorldIntent){return this.request<WorldReceipt>('submit',input);}
+  recover(revision:number, mode:'succeed'|'restart'){
+    return this.request<IslandView>('recover',{revision,mode});
+  }
 }

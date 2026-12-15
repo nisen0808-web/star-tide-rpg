@@ -140,24 +140,26 @@ export function healAll(def: GameDef, s: GameState) {
 // 发布成在线页面后，localStorage 只属于当前浏览器，而且某些环境下会直接抛异常，
 // 所以读写都包了 try/catch，失败时退回到内存里的临时存档。
 
-const memoryStore: Record<string, string> = {};
+// Only failed writes override storage. A successful save hands that slot
+// back to localStorage, including later changes made in other tabs.
+const unsaved = new Map<string, string>();
 
 function storeGet(key: string): string | null {
+  if (unsaved.has(key)) return unsaved.get(key)!;
   try {
-    const v = window.localStorage.getItem(key);
-    if (v !== null) return v;
+    return window.localStorage.getItem(key);
   } catch {
-    /* 存储不可用 */
+    return null;
   }
-  return memoryStore[key] ?? null;
 }
 
 function storeSet(key: string, value: string): boolean {
-  memoryStore[key] = value;
   try {
     window.localStorage.setItem(key, value);
+    unsaved.delete(key);
     return true;
   } catch {
+    unsaved.set(key, value);
     return false;
   }
 }

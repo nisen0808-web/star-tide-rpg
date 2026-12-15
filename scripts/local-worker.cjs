@@ -2,6 +2,8 @@
 // The local world runs entirely inside one worker. No server credentials or hosted saves.
 const kernel = require('./local-kernel.cjs');
 const { grantItem } = require('@phyrex/core/item-engine');
+const { createPlayerCharacter } = require('@phyrex/core/player-engine');
+const { MAX_PLAYER_CHARACTERS } = require('@phyrex/core/player-command-contract');
 const PERIOD = 30000;
 const ID = 'observer';
 const DB = 'phyrex.tide.lantern.1';
@@ -14,14 +16,14 @@ const open = () => new Promise((ok, fail) => {
   r.onblocked = () => fail(Error('storage_blocked'));
   r.onsuccess = () => ok(r.result);
 });
-function load() {
+function load(key = SLOT) {
   return new Promise((ok,fail) => {
-    const r = db.transaction('checkpoint').objectStore('checkpoint').get(SLOT);
+    const r = db.transaction('checkpoint').objectStore('checkpoint').get(key);
     r.onerror = () => fail(Error('storage_read_failed'));
     r.onsuccess = () => ok(r.result);
   });
 }
-async function commit(next) {
+async function commit(next, retired = [], backup = false) {
   const row = { rev:next.rev, text:JSON.stringify(next) };
   await new Promise((ok,fail) => {
     const tx = db.transaction('checkpoint','readwrite');
@@ -32,7 +34,13 @@ async function commit(next) {
       if ((old.result?.rev ?? -1) !== (saved?.rev ?? -1)) {
         conflict = true;
         tx.abort();
-      } else store.put(row,SLOT);
+      } else {
+        // Compact IDs outlive the detailed receipt window. A failed or stale
+        // checkpoint must never retire a command on its own.
+        for (const id of retired) store.put(1,'retired:' + id);
+        if (backup) store.put(old.result,'island-before-recovery');
+        store.put(row,SLOT);
+      }
     };
     tx.onabort = () => fail(Error(conflict ? 'world_changed_in_other_tab' : 'storage_write_failed'));
     tx.oncomplete = () => ok();
@@ -69,6 +77,29 @@ async function start() {
     saved=next;
   }
   catchUp = await idle();
+}
+async function recover({revision,mode}) {
+  if (revision!==saved.rev) throw Error('world_changed_in_other_tab');
+  const view = projection();
+  if (view.character?.status==='alive' && view.location) throw Error('character_active');
+  const next = structuredClone(saved);
+  let retired = [];
+  if (mode==='succeed') {
+    const count = next.world.players.byId[ID].controlledEntityIds.length;
+    if (count >= MAX_PLAYER_CHARACTERS) throw Error('character_limit');
+    createPlayerCharacter(next.world, ID, {name:'旅人 · '+(count+1),
+      locationId:'island_village',resources:{currency:10}});
+  } else if (mode==='restart') {
+    retired = next.receipts.map(row=>row.input.id);
+    next.world = JSON.parse(WORLD_SEED_JSON);
+    next.story = {lit:false,trial:false,herbs:false};
+    next.receipts = [];
+  } else throw Error('invalid_request');
+  next.time=Date.now();
+  next.rev++;
+  await commit(next,retired,true);
+  catchUp=0;
+  return projection();
 }
 async function idle() {
   const due = Math.min(6,Math.floor((Date.now()-saved.time)/PERIOD));
@@ -117,8 +148,11 @@ function islandAction(next,input) {
 async function handle(method,input) {
   if(!saved)await start();
   if(method==='read'){await idle(); return projection();}
+  if(method==='recover') return recover(input);
   if(method==='receipt') {
+    if ((await load())?.rev!==saved.rev) throw Error('world_changed_in_other_tab');
     const prior=saved.receipts.find(r=>r.input.id===input);
+    if(!prior && await load('retired:' + input))throw Error('expired_receipt');
     if(!prior)throw Error('command_not_found');
     return prior.receipt;
   }
@@ -128,13 +162,13 @@ async function handle(method,input) {
     if(JSON.stringify(prior.input)!==JSON.stringify(input))throw Error('command_id_conflict');
     return prior.receipt;
   }
-  if(saved.world.commands?.byId?.[input.id])throw Error('expired_receipt');
+  if(saved.world.commands?.byId?.[input.id] || await load('retired:' + input.id))throw Error('expired_receipt');
   const next=structuredClone(saved);
   const receipt=islandAction(next,input);
   next.receipts.push({input,receipt});
-  next.receipts=next.receipts.slice(-512);
+  const retired=next.receipts.splice(0,Math.max(0,next.receipts.length-512));
   next.rev++;
-  await commit(next);
+  await commit(next,retired.map(row=>row.input.id));
   return receipt;
 }
 let sequence=Promise.resolve();

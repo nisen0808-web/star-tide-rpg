@@ -278,7 +278,7 @@ export class BattleScene extends UIScene {
       this.current = f;
       this.banner = '';
       this.pendingSkills = acts.filter((a): a is Action => !!a && a.type === 'skill').map((a) => ({ user: a.user, skill: a.skill!.id }));
-      const a = await this.commandFor(f, k === 0);
+      const a = await this.commandFor(f, k === 0, acts);
       if (a === 'flee') {
         this.current = null;
         return 'flee';
@@ -298,7 +298,7 @@ export class BattleScene extends UIScene {
     return acts.filter((a): a is Action => !!a);
   }
 
-  private async commandFor(f: Fighter, isFirst: boolean): Promise<Action | 'flee' | null> {
+  private async commandFor(f: Fighter, isFirst: boolean, planned: readonly (Action | null)[]): Promise<Action | 'flee' | null> {
     const cmd = this.open({
       x: 30,
       y: 444,
@@ -320,7 +320,7 @@ export class BattleScene extends UIScene {
           const a = await this.pickSkill(f);
           if (a) return a;
         } else if (c === 2) {
-          const a = await this.pickItem(f);
+          const a = await this.pickItem(f, planned);
           if (a) return a;
         } else if (c === 3) return { user: f, type: 'guard', order: 0 };
         else if (c === 4) return 'flee';
@@ -359,10 +359,10 @@ export class BattleScene extends UIScene {
     }
   }
 
-  private async pickItem(f: Fighter): Promise<Action | null> {
+  private async pickItem(f: Fighter, planned: readonly (Action | null)[]): Promise<Action | null> {
     const def = this.game.def;
     const inv = this.game.state.inventory;
-    // 本回合前面的人已经预定要用掉的数量
+    // 从本轮有效指令推算余量。退回重选时撤掉指令即可释放，不提前改背包。
     const ids = Object.keys(inv).filter((id) => def.items[id]?.type === 'consumable' && inv[id] > 0);
     if (!ids.length) {
       this.help = '背包里没有能用的道具。';
@@ -370,12 +370,18 @@ export class BattleScene extends UIScene {
       await this.game.wait(0.6);
       return null;
     }
-    const items: ListItem[] = ids.map((id) => ({ label: def.items[id].name, right: `×${inv[id]}`, desc: def.items[id].desc }));
+    const items: ListItem[] = ids.map((id) => {
+      const reserved = planned.filter((a) => a?.type === 'item' && a.item?.id === id).length;
+      const remaining = Math.max(0, inv[id] - reserved);
+      const desc = remaining ? def.items[id].desc : '本回合已安排其他队员使用，取消之前的指令可重新分配。';
+      return { label: def.items[id].name, right: `×${remaining}`, desc, disabled: !remaining };
+    });
     const list = this.open({ x: 262, y: 444, w: 360, title: '道具', items, rows: 4, onMove: (i) => (this.help = items[i]?.desc ?? '') });
     try {
       for (;;) {
         const i = await list.wait();
         if (i < 0) return null;
+        if (items[i].disabled) continue;
         const it = def.items[ids[i]];
         const cands = it.revive ? this.party.filter((p) => p.hp <= 0) : this.alive(this.party);
         if (!cands.length) {
@@ -455,6 +461,12 @@ export class BattleScene extends UIScene {
   private resolveTargets(u: Fighter, s: SkillDef, chosen?: Fighter): Fighter[] {
     const offensive = s.kind === 'phys' || s.kind === 'magic' || s.kind === 'debuff';
     const list = this.side(u, offensive);
+    if (s.kind === 'revive') {
+      const fallen = list.filter((f) => f.hp <= 0);
+      if (s.target === 'self') return u.hp <= 0 ? [u] : [];
+      if (s.target === 'allies' || s.target === 'enemies') return fallen;
+      return chosen && fallen.includes(chosen) ? [chosen] : fallen.slice(0, 1);
+    }
     const live = this.alive(list);
     switch (s.target) {
       case 'self':
@@ -463,7 +475,6 @@ export class BattleScene extends UIScene {
       case 'allies':
         return live;
       default:
-        if (s.kind === 'revive') return chosen && chosen.hp <= 0 ? [chosen] : list.filter((f) => f.hp <= 0).slice(0, 1);
         if (chosen && chosen.hp > 0 && list.includes(chosen)) return [chosen];
         if (!live.length) return [];
         if (offensive) return [this.game.rng.pick(live)];
@@ -503,10 +514,8 @@ export class BattleScene extends UIScene {
         await this.say(`${it.name} 已经用完了。`, 0.6);
         return;
       }
-      let t = a.target!;
-      if (it.revive) {
-        if (t.hp > 0) t = this.party.find((p) => p.hp <= 0) ?? t;
-      } else if (t.hp <= 0) t = this.alive(this.party)[0];
+      const candidates = it.revive ? this.party.filter((p) => p.hp <= 0) : this.alive(this.party);
+      const t = a.target && candidates.includes(a.target) ? a.target : candidates[0];
       if (!t) return;
       g.state.addItem(it.id, -1);
       this.banner = `${u.name} 使用了「${it.name}」`;
@@ -516,7 +525,7 @@ export class BattleScene extends UIScene {
       g.audio.sfx('heal');
       await this.wait(0.3);
       if (it.revive && t.hp <= 0) {
-        t.hp = Math.round(t.max.hp * 0.4);
+        t.hp = Math.max(1, Math.round(t.max.hp * 0.4));
         t.alpha = 1;
         this.popup(t, '复苏', COL.good);
       }
@@ -539,28 +548,26 @@ export class BattleScene extends UIScene {
       return;
     }
 
-    let skill = a.skill!;
-    let users = [u];
-    let combo: ComboDef | null = null;
+    const cost = a.skill!.cost;
+    if (u.mp < cost) {
+      await this.say(`${u.name} 的${g.terms.mp}不足！`, 0.7);
+      return;
+    }
     const found = this.findCombo(a);
+    const combo = found?.combo;
+    const skill = combo?.result ?? a.skill!;
+    // 前面行动可能已复活目标。确认仍有可作用对象，再消耗自己和共鸣队友的资源。
+    const targets = this.resolveTargets(u, skill, a.target);
+    if (!targets.length) return;
+    const users = [u];
+    u.mp -= cost;
     if (found) {
-      combo = found.combo;
       for (const p of found.partners) {
         p.done = true;
         p.user.mp -= p.skill!.cost;
         users.push(p.user);
       }
-      u.mp -= skill.cost;
-      skill = combo.result;
-    } else {
-      if (u.mp < skill.cost) {
-        await this.say(`${u.name} 的${g.terms.mp}不足！`, 0.7);
-        return;
-      }
-      u.mp -= skill.cost;
     }
-    const targets = this.resolveTargets(u, skill, a.target);
-    if (!targets.length) return;
 
     if (combo) {
       this.banner = `${g.terms.combo}「${combo.name}」！`;
