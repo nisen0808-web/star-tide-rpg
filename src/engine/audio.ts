@@ -16,6 +16,7 @@ function parseNotes(src: string, octaveShift = 0): Note[] {
     if (!tok) continue;
     const [name, len] = tok.split(':');
     const beats = len ? parseFloat(len) : 1;
+    if (!Number.isFinite(beats) || beats <= 0) continue;
     if (name === '-') {
       out.push({ freq: 0, beats });
       continue;
@@ -30,17 +31,40 @@ function parseNotes(src: string, octaveShift = 0): Note[] {
 }
 
 interface Voice {
-  notes: Note[];
+  notes: { freq: number; offset: number; duration: number }[];
   idx: number;
-  next: number;
+  start: number;
+  cycle: number;
   wave: OscillatorType;
   vol: number;
+}
+
+const LOOKAHEAD = 0.4;
+const MAX_NOTES_PER_TICK = 32;
+
+/** 休止符只占时间。按声部预计算起音时间，切回页面时可以直接跳到下一拍。 */
+function prepareVoice(v: TrackDef['voices'][number], beat: number, start: number): Voice {
+  const notes: Voice['notes'] = [];
+  let cycle = 0;
+  for (const n of parseNotes(v.notes, v.octave ?? 0)) {
+    const duration = n.beats * beat;
+    if (!Number.isFinite(duration) || duration <= 0) continue;
+    if (n.freq > 0) notes.push({ freq: n.freq, offset: cycle, duration });
+    cycle += duration;
+  }
+  return { notes, idx: 0, start, cycle, wave: v.wave, vol: v.vol };
+}
+
+interface MusicBus {
+  output: GainNode;
+  notes: Set<OscillatorNode>;
 }
 
 export class AudioSys {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private musicGain: GainNode | null = null;
+  private bus: MusicBus | null = null;
   private sfxGain: GainNode | null = null;
   private voices: Voice[] = [];
   private timer: number | null = null;
@@ -53,10 +77,10 @@ export class AudioSys {
 
   constructor(private tracks: Record<string, TrackDef>) {}
 
-  /** 浏览器要求用户操作后才能出声，第一次按键时调用 */
+  /** 浏览器要求用户操作后才能出声，系统挂起后下次手势可以重试。 */
   unlock() {
     if (this.ctx) {
-      void this.ctx.resume();
+      this.resume();
       return;
     }
     try {
@@ -77,6 +101,7 @@ export class AudioSys {
       this.sfxGain = this.ctx.createGain();
       this.sfxGain.gain.value = this.sfxVolume;
       this.sfxGain.connect(this.master);
+      this.resume();
       if (this.pending) {
         const p = this.pending;
         this.pending = null;
@@ -85,6 +110,13 @@ export class AudioSys {
       }
     } catch {
       this.ctx = null;
+    }
+  }
+
+  private resume() {
+    const ctx = this.ctx;
+    if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') {
+      void ctx.resume().catch(() => { /* 本次手势不被接受时等待下一次。 */ });
     }
   }
 
@@ -111,18 +143,13 @@ export class AudioSys {
     }
     this.stopVoices();
     const tr = this.tracks[id];
-    if (!tr) return;
+    if (!tr || !Number.isFinite(tr.bpm) || tr.bpm <= 0) return;
+    // 音乐总线只控制用户音量。每首曲子的淡出和音符调度互相独立。
+    this.bus = { output: this.ctx.createGain(), notes: new Set() };
+    this.bus.output.connect(this.musicGain!);
     this.track = tr;
-    const start = this.ctx.currentTime + 0.08;
-    this.voices = tr.voices.map((v) => ({
-      notes: parseNotes(v.notes, v.octave ?? 0),
-      idx: 0,
-      next: start,
-      wave: v.wave,
-      vol: v.vol,
-    }));
-    this.musicGain!.gain.cancelScheduledValues(this.ctx.currentTime);
-    this.musicGain!.gain.setValueAtTime(this.musicVolume, this.ctx.currentTime);
+    const start = this.ctx.currentTime + 0.2;
+    this.voices = tr.voices.map(v => prepareVoice(v, 60 / tr.bpm, start));
     this.timer = window.setInterval(() => this.schedule(), 60);
     this.schedule();
   }
@@ -137,30 +164,58 @@ export class AudioSys {
     if (this.timer !== null) window.clearInterval(this.timer);
     this.timer = null;
     this.voices = [];
-    if (this.ctx && this.musicGain) {
-      // 已经排进去的音符用一次快速淡出收掉
+    this.track = null;
+    const old = this.bus;
+    this.bus = null;
+    if (this.ctx && old) {
       const t = this.ctx.currentTime;
-      this.musicGain.gain.cancelScheduledValues(t);
-      this.musicGain.gain.setTargetAtTime(0, t, 0.03);
-      this.musicGain.gain.setTargetAtTime(this.musicVolume, t + 0.12, 0.02);
+      old.output.gain.setValueAtTime(1, t);
+      old.output.gain.linearRampToValueAtTime(0, t + 0.04);
+      // 已排期但还未开始的音符也会取消。最后一个 ended 回调负责断开旧总线。
+      for (const note of old.notes) note.stop(t + 0.04);
+      if (!old.notes.size) old.output.disconnect();
     }
   }
 
   private schedule() {
-    if (!this.ctx || !this.track) return;
-    const beat = 60 / this.track.bpm;
-    const horizon = this.ctx.currentTime + 0.28;
+    const bus = this.bus;
+    if (!this.ctx || !this.track || !bus) return;
+    const now = this.ctx.currentTime;
+    const horizon = now + LOOKAHEAD;
     for (const v of this.voices) {
       if (!v.notes.length) continue;
-      while (v.next < horizon) {
+      if (v.start + v.cycle <= now) {
+        if (!this.track.loop) continue;
+        v.start += Math.floor((now - v.start) / v.cycle) * v.cycle;
+        v.idx = 0;
+      }
+      // 只在尚未排期的区间二分查找。已经过去的音符不能同时从现在起音。
+      if (v.idx < v.notes.length && v.start + v.notes[v.idx].offset < now) {
+        let end = v.notes.length;
+        while (v.idx < end) {
+          const mid = Math.floor((v.idx + end) / 2);
+          if (v.start + v.notes[mid].offset < now) v.idx = mid + 1;
+          else end = mid;
+        }
+      }
+      // 即使传入了异常密集的乐谱，每次调度新建的节点数也有上限。
+      for (let i = 0; i < MAX_NOTES_PER_TICK; i++) {
         if (v.idx >= v.notes.length) {
           if (!this.track.loop) break;
           v.idx = 0;
+          v.start += v.cycle;
         }
-        const n = v.notes[v.idx++];
-        const dur = n.beats * beat;
-        if (n.freq > 0) this.tone(n.freq, v.next + 0.12, dur, v.wave, v.vol, this.musicGain!);
-        v.next += dur;
+        const n = v.notes[v.idx];
+        const at = v.start + n.offset;
+        if (at >= horizon) break;
+        v.idx++;
+        if (at < now) continue;
+        const o = this.tone(n.freq, at, n.duration, v.wave, v.vol, bus.output);
+        bus.notes.add(o);
+        o.onended = () => {
+          bus.notes.delete(o);
+          if (this.bus !== bus && !bus.notes.size) bus.output.disconnect();
+        };
       }
     }
   }
@@ -181,6 +236,7 @@ export class AudioSys {
     g.connect(dest);
     o.start(at);
     o.stop(at + dur + 0.02);
+    return o;
   }
 
   private noise(at: number, dur: number, vol: number, freq: number) {

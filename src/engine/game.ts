@@ -9,11 +9,17 @@ import { clamp, easeInOut, Rng } from './util';
 export const W = 1280;
 export const H = 720;
 export const TILE = 48;
+/** 允许前台低帧率补帧，但不无限补算长时间阻塞。 */
+export const MAX_FRAME_DELTA = 0.25;
 /** 缓存美术的超采样倍率：逻辑 48px 的图块实际按 96px 绘制 */
 export const ART_SCALE = 2;
 
 export interface Scene {
   update(dt: number): void;
+  /** 被覆盖时只推进背景表现，不读取输入或触发新事件。 */
+  updateCovered?(dt: number): void;
+  /** 自行按逻辑步计时的场景，地图无需再累计这一帧。 */
+  readonly ownsPlayTime?: boolean;
   draw(ctx: CanvasRenderingContext2D): void;
   /** 仅在栈顶时生效。不指定时沿用原地图键位。 */
   readonly bindings?: Bindings;
@@ -68,6 +74,8 @@ export class Game {
     };
     window.addEventListener('blur', blur);
     document.addEventListener('visibilitychange', () => {
+      // 浏览器在后台可能停止发帧，重新可见时从当前时刻算起。
+      this.last = performance.now();
       if (document.hidden) blur();
     });
     this.terms = resolveTerms(def);
@@ -76,7 +84,7 @@ export class Game {
     this.audio = new AudioSys(def.music);
     this.audio.musicVolume = this.settings.music;
     this.audio.sfxVolume = this.settings.sfx;
-    this.input.onFirstGesture = () => this.audio.unlock();
+    this.input.onGesture = () => this.audio.unlock();
     this.canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (e.button !== 0) return;
@@ -113,9 +121,9 @@ export class Game {
   start() {
     this.last = performance.now();
     const loop = (now: number) => {
-      const dt = clamp((now - this.last) / 1000, 0, 0.05) * this.timeScale;
+      const dt = clamp((now - this.last) / 1000, 0, MAX_FRAME_DELTA) * this.timeScale;
       this.last = now;
-      this.tick(dt);
+      if (!document.hidden) this.tick(dt);
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
@@ -135,6 +143,7 @@ export class Game {
         tm.resolve();
       }
     }
+    for (let i = 0; i < this.scenes.length - 1; i++) this.scenes[i].updateCovered?.(dt);
     this.top?.update(dt);
     this.input.endFrame();
     this.render();

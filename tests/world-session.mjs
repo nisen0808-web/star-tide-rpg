@@ -1,17 +1,7 @@
-// Node 22, no browser, network or database. Exercise the real journal + session with synthetic ports.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import ts from 'typescript';
+import { WorldSession, browserJournal, WorldHttpError, DurableWorldPort } from 'tide-engine';
 
-const require = createRequire(import.meta.url);
-require.extensions['.ts'] = (mod, file) => {
-  const compilerOptions = { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS };
-  mod._compile(ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions }).outputText, file);
-};
-const { WorldSession, browserJournal } = require('../src/engine/world-session.ts');
-const { WorldHttpError, DurableWorldPort } = require('../src/engine/world-http.ts');
-const view = (revision = 1, playerId = 'pilot') => ({ worldId: 'island', player: { id: playerId }, revision, tick: revision });
+const view = (revision = 1, playerId = 'player1') => ({ worldId: 'world1', player: { id: playerId }, revision, tick: revision });
 const applied = (id, status = 'completed') => ({
   id, status: 'applied', result: {
     status, outcome: { commandId: id, ok: status !== 'rejected', completed: status !== 'accepted' },
@@ -24,30 +14,50 @@ const storage = {
   setItem: (key, value) => records.set(key, value),
   removeItem: key => records.delete(key),
 };
-const journal = () => browserJournal(storage, 'host/island/pilot');
+const journal = () => browserJournal(storage, 'host/world1/player1');
 const fresh = port => new WorldSession({ read: async () => view(), ...port }, journal(), 0);
 const once = { submit: async () => assert.fail('Recovery must read the original receipt before any new submission') };
+
+// LAN HTTP still offers getRandomValues, but does not expose randomUUID.
+const cryptoDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+const random = crypto.getRandomValues.bind(crypto);
+try {
+  Object.defineProperty(globalThis,'crypto',{configurable:true,value:{getRandomValues:random}});
+  const issued = new Set();
+  const local = fresh({submit: async cmd => {
+    assert.match(cmd.id,/^tide-[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+    assert.equal(journal().load().id,cmd.id);
+    issued.add(cmd.id);
+    return applied(cmd.id);
+  }});
+  for (let n=0;n<32;n++) await local.act('work');
+  assert.equal(issued.size,32);
+  Object.defineProperty(globalThis,'crypto',{configurable:true,value:{}});
+  await assert.rejects(local.act('work'), /random_unavailable/);
+  assert.equal(journal().load(),null);
+  assert.equal(local.unresolved,undefined);
+} finally { Object.defineProperty(globalThis,'crypto',cryptoDescriptor); }
 
 // An ambiguous response leaves the original ID locked, even across page reload.
 const transmissions = [];
 const token = 'test-session-credential';
 const port = new DurableWorldPort({
-  worldId: 'island', playerId: 'pilot', baseUrl: 'https://example.invalid', token,
+  worldId: 'world1', playerId: 'player1', baseUrl: 'https://example.invalid', token,
   fetch: async (_url, opts) => {
     transmissions.push([opts.method, journal().load(), JSON.parse(opts.body)]);
     throw Error('response lost after admission');
   },
 });
 const first = new WorldSession(port, journal(), 0);
-const payload = { locationId: 'beach' };
+const payload = { locationId: 'area1' };
 const lost = first.act('move', payload);
-payload.locationId = 'cave';
+payload.locationId = 'area2';
 await assert.rejects(lost, { code: 'network_error' });
 const id = first.unresolved;
 assert(id);
-assert.deepEqual(journal().load(), { id, type: 'move', payload: { locationId: 'beach' } });
+assert.deepEqual(journal().load(), { id, type: 'move', payload: { locationId: 'area1' } });
 assert(!JSON.stringify([...records]).includes(token));
-assert.equal(browserJournal(storage, 'host/island/someone-else').load(), null);
+assert.equal(browserJournal(storage, 'host/world1/someone-else').load(), null);
 const reads = [];
 const retry = fresh({ ...once, receipt: async key => {
   reads.push(key);
@@ -61,13 +71,13 @@ await assert.rejects(retry.resume(), /pending_command/);
 await assert.rejects(retry.act('work'), /pending_command/);
 assert((await confirming).success);
 assert.deepEqual(reads, [id, id]);
-assert.deepEqual(transmissions, [['POST', { id, type: 'move', payload: { locationId: 'beach' } },
-  { id, type: 'move', payload: { locationId: 'beach' } }]]);
+assert.deepEqual(transmissions, [['POST', { id, type: 'move', payload: { locationId: 'area1' } },
+  { id, type: 'move', payload: { locationId: 'area1' } }]]);
 assert.equal(records.size, 0);
 await assert.rejects(retry.resume(), /no_command/);
 
 // A receipt lookup never admits a replacement purchase, even after eviction.
-const original = { id: 'receipt-a', type: 'buy_item', payload: { shopId: 'market', definitionId: 'coat', quantity: 1 } };
+const original = { id: 'receipt-a', type: 'buy_item', payload: { shopId: 'shop1', definitionId: 'item', quantity: 1 } };
 journal().save(original);
 for (const [code, status] of [['world_not_found', 404], ['auth_required', 401], ['timeout', 0], ['service_unavailable', 503]]) {
   const uncertain = fresh({ ...once, receipt: async () => { throw new WorldHttpError(code, status); } });
@@ -122,7 +132,7 @@ for (const [code, status, locked] of [
 
 // The world committed the receipt, but the action itself may have failed.
 const refused = fresh({ submit: async cmd => applied(cmd.id, 'rejected') });
-const denial = await refused.act('move', { locationId: 'cave' });
+const denial = await refused.act('move', { locationId: 'area2' });
 assert.equal(denial.receipt.status, 'applied');
 assert.equal(denial.success, false);
 assert.equal(denial.receipt.result.outcome.ok, false);
@@ -136,7 +146,7 @@ const interrupted = fresh({
   submit: async cmd => applied(cmd.id),
   read: async () => { throw new WorldHttpError('timeout'); },
 });
-await assert.rejects(interrupted.act('equip_item', { itemId: 'coat-1' }), { code: 'timeout' });
+await assert.rejects(interrupted.act('equip_item', { itemId: 'item-1' }), { code: 'timeout' });
 assert.equal(journal().load().id, interrupted.unresolved);
 const reconnect = fresh({ ...once, receipt: async key => applied(key) });
 assert((await reconnect.resume()).success);

@@ -19,6 +19,7 @@ interface Ent {
   fy: number;
   mt: number; // 1 表示静止
   wanderT: number;
+  scripted?: boolean;
 }
 
 interface Walker {
@@ -206,12 +207,19 @@ export class MapScene implements Scene {
 
   // ---------- 更新 ----------
 
-  update(dt: number) {
-    const g = this.game;
-    g.state.playTime += dt;
+  updateCovered(dt: number) {
+    this.advanceBackground(dt, false);
+  }
+
+  private advanceBackground(dt: number, allowWander: boolean) {
+    if (!this.game.top?.ownsPlayTime) this.game.state.playTime += dt;
     this.bannerT += dt;
     if (this.shakeT > 0) this.shakeT -= dt;
-    this.updateEnts(dt);
+    this.updateEnts(dt, allowWander);
+  }
+
+  update(dt: number) {
+    this.advanceBackground(dt, !this.busy);
     if (this.moveT < 1 && !this.scripted) {
       this.moveT = Math.min(1, this.moveT + dt * WALK_SPEED);
       this.walkClock += dt;
@@ -221,11 +229,16 @@ export class MapScene implements Scene {
     this.updateCamera(false);
   }
 
+  /** 自带界面的地图可以覆盖此入口，键盘、触屏和右键走同一条路径。 */
+  protected openMenu() {
+    this.game.audio.sfx('confirm');
+    this.game.push(new MenuScene(this.game, this));
+  }
+
   private control() {
     const inp = this.game.input;
     if (inp.pressed('cancel')) {
-      this.game.audio.sfx('confirm');
-      this.game.push(new MenuScene(this.game, this));
+      this.openMenu();
       return;
     }
     if (inp.pressed('confirm')) {
@@ -344,16 +357,18 @@ export class MapScene implements Scene {
       e.fy = e.y;
       e.x += d[0];
       e.y += d[1];
+      e.scripted = true;
       await this.game.tween(1 / speed, (k) => (e.mt = Math.min(k, 0.999)));
+      e.scripted = false;
       e.mt = 1;
       e.fx = e.x;
       e.fy = e.y;
     }
   }
 
-  private updateEnts(dt: number) {
+  private updateEnts(dt: number, allowWander: boolean) {
     for (const e of this.ents) {
-      if (!e.active || !e.def.wander || this.busy) continue;
+      if (!e.active || !e.def.wander || e.scripted) continue;
       if (e.mt < 1) {
         e.mt = Math.min(1, e.mt + dt * 2.6);
         if (e.mt >= 1) {
@@ -362,6 +377,7 @@ export class MapScene implements Scene {
         }
         continue;
       }
+      if (!allowWander) continue;
       e.wanderT -= dt;
       if (e.wanderT > 0) continue;
       e.wanderT = 1.6 + Math.random() * 3;
@@ -472,8 +488,9 @@ export class MapScene implements Scene {
         const frm = od.frames ? Math.floor(t * 2.5) % od.frames : 0;
         const img = art.tile(od.id, Math.floor(hash2(i, j, 3) * 4), frm) as HTMLCanvasElement | null;
         if (!img) continue;
-        const iw = img.width / ART_SCALE,
-          ih = img.height / ART_SCALE;
+        const size = art.objectSize?.(od.id);
+        const iw = size?.width ?? img.width / ART_SCALE,
+          ih = size?.height ?? img.height / ART_SCALE;
         ctx.drawImage(img, i * TILE - (iw - TILE) / 2, (j + 1) * TILE - ih, iw, ih);
       }
       while (wi < walkers.length && walkers[wi].row < j + 1.001) walkers[wi++].draw();

@@ -59,7 +59,7 @@ export class GameState {
   dir: Dir = 'down';
   playTime = 0;
   steps = 0;
-  /** 已发现的共鸣技 */
+  /** 已发现的合体技 */
   combos: string[] = [];
 
   flag(k: string): boolean {
@@ -181,37 +181,77 @@ export function saveGame(def: GameDef, s: GameState, slot: number): boolean {
   return storeSet(`${def.saveKey}:${slot}`, JSON.stringify(data));
 }
 
-export function loadGame(def: GameDef, slot: number): GameState | null {
-  const raw = storeGet(`${def.saveKey}:${slot}`);
-  if (!raw) return null;
+const own = (o: object, id: unknown): id is string =>
+  typeof id === 'string' && Object.prototype.hasOwnProperty.call(o, id);
+const record = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v);
+const natural = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+
+function validMember(def: GameDef, m: Member) {
+  if (!record(m) || typeof m.id !== 'string' || !natural(m.level) || m.level < 1 || m.level > MAX_LEVEL) return false;
+  // 独立运行的 TideField 宿主没有战斗角色表。
+  if (!def.actors) return true;
+  if (!own(def.actors, m.id) || !natural(m.exp) || !natural(m.hp) || !natural(m.mp)) return false;
+  if (!Array.isArray(m.skills) || !m.skills.every(id => own(def.skills, id))) return false;
+  if (!record(m.equip)) return false;
+  for (const [slot, id] of Object.entries(m.equip)) {
+    if (!own(def.items, id) || !EQUIP_SLOTS.includes(slot as EquipSlot)) return false;
+    const it = def.items[id];
+    if (it.type !== slot || !canEquip(it, m.id)) return false;
+  }
+  const max = statsOf(def, m);
+  return m.hp <= max.hp && m.mp <= max.mp;
+}
+
+/** 记录列表和实际载入走同一条校验路径。旧档缺少的新字段沿用 GameState 默认值。 */
+function decodeSave(def: GameDef, raw: string | null) {
+  if (raw === null) return null;
   try {
     const data = JSON.parse(raw);
+    if (!record(data) || data.v !== 1 || !record(data.state)) return null;
+    const source = data.state;
     const s = new GameState();
-    Object.assign(s, data.state);
-    s.field = TideField.restore(data.state?.field);
-    if (!def.maps[s.map]) return null;
-    return s;
+    // 只复制已声明的数据字段，存档键不能覆盖原型或方法。
+    for (const key of Object.keys(s)) if (own(source, key)) Reflect.set(s, key, source[key]);
+    if (!own(def.maps, s.map) || !natural(s.x) || !natural(s.y) || !['down', 'left', 'right', 'up'].includes(s.dir)) return null;
+    const grid = def.maps[s.map].grid;
+    if (grid && (!own(source, 'x') || !own(source, 'y') || s.y >= grid.length || s.x >= grid[s.y].length)) return null;
+    if (!Array.isArray(s.party) || !s.party.every(m => validMember(def, m))) return null;
+    if (def.actors && Object.keys(def.actors).length && !s.party.length) return null;
+    if (new Set(s.party.map(m => m.id)).size !== s.party.length) return null;
+    if (!natural(s.gold) || !natural(s.steps) || !Number.isFinite(s.playTime) || s.playTime < 0) return null;
+    if (!record(s.inventory) || !Object.entries(s.inventory).every(([id, n]) => own(def.items, id) && natural(n))) return null;
+    if (!record(s.flags) || !Object.values(s.flags).every(v => typeof v === 'boolean' || typeof v === 'string' || Number.isFinite(v))) return null;
+    if (!Array.isArray(s.combos) || !s.combos.every(id => typeof id === 'string')) return null;
+    s.field = TideField.restore(source.field);
+    return { state: s, savedAt: natural(data.savedAt) ? data.savedAt : 0 };
   } catch {
     return null;
   }
 }
 
+export function loadGame(def: GameDef, slot: number): GameState | null {
+  return decodeSave(def, storeGet(`${def.saveKey}:${slot}`))?.state ?? null;
+}
+
+export function inspectSlot(def: GameDef, slot: number) {
+  const key = `${def.saveKey}:${slot}`;
+  const raw = storeGet(key);
+  const data = decodeSave(def, raw);
+  if (!data) return { info: null, occupied: raw !== null, temporary: false };
+  const { state: st, savedAt } = data;
+  const info: SlotInfo = {
+    mapName: def.maps[st.map].name,
+    level: st.party[0]?.level ?? 1,
+    playTime: st.playTime,
+    party: st.party.map(m => m.id),
+    savedAt,
+  };
+  return { info, occupied: true, temporary: unsaved.has(key) };
+}
+
 export function slotInfo(def: GameDef, slot: number): SlotInfo | null {
-  const raw = storeGet(`${def.saveKey}:${slot}`);
-  if (!raw) return null;
-  try {
-    const data = JSON.parse(raw);
-    const st = data.state as GameState;
-    return {
-      mapName: def.maps[st.map]?.name ?? '？？？',
-      level: st.party[0]?.level ?? 1,
-      playTime: st.playTime ?? 0,
-      party: st.party.map((m) => m.id),
-      savedAt: data.savedAt ?? 0,
-    };
-  } catch {
-    return null;
-  }
+  return inspectSlot(def, slot).info;
 }
 
 export interface Settings {
@@ -223,7 +263,13 @@ export function loadSettings(def: GameDef): Settings {
   const out: Settings = { music: 0.55, sfx: 0.7 };
   try {
     const raw = storeGet(`${def.saveKey}:settings`);
-    if (raw) Object.assign(out, JSON.parse(raw));
+    if (raw) {
+      const saved = JSON.parse(raw);
+      for (const key of ['music', 'sfx'] as const) {
+        const volume = saved?.[key];
+        if (Number.isFinite(volume) && volume >= 0 && volume <= 1) out[key] = volume;
+      }
+    }
   } catch {
     /* 用默认值 */
   }

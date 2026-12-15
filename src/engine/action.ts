@@ -1,5 +1,5 @@
 // 潮汐引擎 · 独立于地图帧率和回合战斗的实时场景
-import { W, H, type Game, type Scene } from './game';
+import { W, H, MAX_FRAME_DELTA, type Game, type Scene } from './game';
 import type { Bindings, CombatButton } from './input';
 
 export type ActionResult<R extends string = 'win' | 'lose'> = R | 'escape' | 'aborted';
@@ -43,6 +43,7 @@ const BUTTONS: CombatButton[] = [
 /** 用 runAction 或 ScriptAPI.action 创建，阻止重复事件同时接管输入。 */
 class ActionScene<R extends string> implements Scene, ActionControls {
   readonly opaque = true;
+  readonly ownsPlayTime = true;
   readonly bindings: Bindings;
   readonly result: Promise<ActionResult<R>>;
   private resolve!: (r: ActionResult<R>) => void;
@@ -137,7 +138,7 @@ class ActionScene<R extends string> implements Scene, ActionControls {
     if (input.pressed('confirm')) this.pending.add('attack');
     if (input.pressed('cancel')) this.pending.add('dodge');
     if (!(elapsed > 0)) return;
-    this.accumulator += Math.min(elapsed, 0.25);
+    this.accumulator += Math.min(elapsed, MAX_FRAME_DELTA);
     while (this.accumulator + 1e-10 >= this.dt && this.game.top === this && !this.paused) {
       this.accumulator = Math.max(0, this.accumulator - this.dt);
       this.game.state.playTime += this.dt;

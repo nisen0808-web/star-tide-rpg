@@ -4,7 +4,7 @@ import type { Game, Scene } from './game';
 import { W, H } from './game';
 import type { PanelDef } from './types';
 import { COL, UIScene, drawText, drawWindow, wrapText } from './ui';
-import { GameState, formatTime, loadGame, slotInfo } from './state';
+import { GameState, formatTime, inspectSlot, loadGame } from './state';
 import { MapScene } from './map';
 import { easeOut, roundRect } from './util';
 
@@ -13,11 +13,14 @@ export const SAVE_SLOTS = 3;
 export function slotItems(game: Game) {
   const out = [];
   for (let i = 0; i < SAVE_SLOTS; i++) {
-    const info = slotInfo(game.def, i);
+    const { info, occupied, temporary } = inspectSlot(game.def, i);
+    const status = info ? `${info.mapName}　Lv ${info.level}${temporary ? '（临时）' : ''}` :
+      occupied ? '无法读取' : '—— 空 ——';
     out.push({
-      label: info ? `记录 ${i + 1}　${info.mapName}　Lv ${info.level}` : `记录 ${i + 1}　—— 空 ——`,
+      label: `记录 ${i + 1}　${status}`,
       right: info ? formatTime(info.playTime) : '',
-      empty: !info,
+      empty: !occupied,
+      readable: !!info,
     });
   }
   return out;
@@ -38,12 +41,14 @@ export class TitleScene extends UIScene {
   private async run() {
     const g = this.game;
     for (;;) {
-      const hasSave = slotItems(g).some((s) => !s.empty);
+      const records = slotItems(g);
+      const hasSave = records.some(s => s.readable);
+      const unreadable = !hasSave && records.some(s => !s.empty);
       const i = await this.pick({
         x: W / 2 - 150,
         y: 468,
         w: 300,
-        items: [{ label: '新的旅程' }, { label: '继续旅程', disabled: !hasSave }, { label: '操作说明' }],
+        items: [{ label: '新的旅程' }, { label: unreadable ? '记录无法读取' : '继续旅程', disabled: !hasSave }, { label: '操作说明' }],
         cancelable: false,
         start: hasSave ? 1 : 0,
         rowH: 50,
@@ -64,7 +69,7 @@ export class TitleScene extends UIScene {
       }
       if (i === 1) {
         const slots = slotItems(g);
-        const s = await this.pick({ x: W / 2 - 300, y: 440, w: 600, title: '读取记录', items: slots.map((x) => ({ label: x.label, right: x.right, disabled: x.empty })), rowH: 50 });
+        const s = await this.pick({ x: W / 2 - 300, y: 440, w: 600, title: '读取记录', items: slots.map((x) => ({ label: x.label, right: x.right, disabled: !x.readable })), rowH: 50 });
         if (s < 0) continue;
         const st = loadGame(g.def, s);
         if (!st) continue;
@@ -281,7 +286,7 @@ export class GameOverScene implements Scene {
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
-    drawText(ctx, '潮水漫过了一切……', W / 2, H / 2 - 50, { size: 44, bold: true, align: 'center' });
+    drawText(ctx, '游戏结束', W / 2, H / 2 - 50, { size: 44, bold: true, align: 'center' });
     drawText(ctx, '按确认键回到标题', W / 2, H / 2 + 30, { size: 22, align: 'center', color: COL.dim });
     void roundRect;
   }

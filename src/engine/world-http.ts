@@ -49,7 +49,7 @@ function isView(data: Row): data is Row & WorldView {
 // Do not echo arbitrary error messages from a proxy or an incorrect endpoint.
 const apiCodes = new Set([
   'auth_required', 'player_forbidden', 'command_forbidden', 'world_not_found', 'player_not_found',
-  'command_not_found', 'not_found', 'rate_limited', 'command_queue_full', 'player_queue_full',
+  'command_not_found', 'expired_receipt', 'not_found', 'rate_limited', 'command_queue_full', 'player_queue_full',
   'world_revision_changed', 'command_id_conflict', 'invalid_command', 'command_id_required',
   'command_type_required', 'command_too_large', 'request_body_too_large', 'invalid_path',
   'invalid_json', 'request_aborted', 'service_unavailable', 'internal_error', 'method_not_allowed',

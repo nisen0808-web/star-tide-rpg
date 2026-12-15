@@ -1,15 +1,5 @@
-// node tests/action.mjs · 仅依赖 package.json 的 TypeScript。真实引擎逻辑，替换 DOM 和绘制设备。
-import { strict as assert } from 'node:assert';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import ts from 'typescript';
-
-const require = createRequire(import.meta.url);
-require.extensions['.ts'] = (mod, path) => {
-  const options = { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS };
-  mod._compile(ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: options }).outputText, path);
-};
-const { Game, ScriptAPI, runAction } = require('../src/engine/index.ts');
+import assert from 'node:assert/strict';
+import { Game, ScriptAPI, runAction } from 'tide-engine';
 
 const ctx = {
   save() {}, restore() {}, setTransform() {}, fillRect() {}, fillText() {},

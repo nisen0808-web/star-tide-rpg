@@ -158,9 +158,9 @@ export class ListWidget {
   readonly rowH: number;
 
   constructor(public o: ListOpts) {
-    this.cols = o.cols ?? 1;
+    this.cols = Math.max(1, o.cols ?? 1);
     this.rowH = o.rowH ?? 44;
-    this.rows = o.rows ?? Math.ceil(o.items.length / this.cols);
+    this.rows = Math.max(1, o.rows ?? Math.ceil(o.items.length / this.cols));
     this.cursor = clamp(o.start ?? 0, 0, Math.max(0, o.items.length - 1));
     this.keepVisible();
   }
@@ -185,6 +185,9 @@ export class ListWidget {
   }
   private keepVisible() {
     const row = Math.floor(this.cursor / this.cols);
+    // 卖出或用完一类物品后，即使光标仍在视区内，末页也要向前补足。
+    const lastPage = Math.max(0, Math.ceil(this.o.items.length / this.cols) - this.rows);
+    this.scroll = Math.min(this.scroll, lastPage);
     if (row < this.scroll) this.scroll = row;
     if (row >= this.scroll + this.rows) this.scroll = row - this.rows + 1;
   }
@@ -300,6 +303,8 @@ export abstract class UIScene implements Scene {
 
 // ---------- 对话框 ----------
 
+const MESSAGE = { margin: 60, padding: 36, height: 176, bottom: 24, size: 27, rows: 3 };
+
 export interface SayOpts {
   speaker?: string;
   portrait?: string;
@@ -309,7 +314,10 @@ export interface SayOpts {
 }
 
 export class MessageScene implements Scene {
-  private lines: string[] = [];
+  private readonly lines: string[];
+  private start = 0;
+  private page: string[][] = [];
+  private pageDrawn = false;
   private shown = 0;
   private total = 0;
   private done!: () => void;
@@ -319,10 +327,22 @@ export class MessageScene implements Scene {
 
   constructor(
     private game: Game,
-    private text: string,
+    text: string,
     private o: SayOpts = {},
   ) {
+    game.ctx.save();
+    this.lines = wrapText(game.ctx, text, W - 2 * (MESSAGE.margin + MESSAGE.padding), MESSAGE.size);
+    game.ctx.restore();
+    this.setPage(0);
     this.finished = new Promise((r) => (this.done = r));
+  }
+
+  private setPage(start: number) {
+    this.start = start;
+    this.page = this.lines.slice(start, start + MESSAGE.rows).map(line => Array.from(line));
+    this.total = this.page.reduce((n, chars) => n + chars.length, 0);
+    this.pageDrawn = false;
+    this.shown = this.tick = 0;
   }
 
   update(dt: number) {
@@ -337,32 +357,34 @@ export class MessageScene implements Scene {
         this.tick = 0;
         this.game.audio.sfx('text');
       }
-      if (inp.pressed('confirm') && this.shown > 2) this.shown = this.total;
-    } else if (inp.pressed('confirm') || inp.pressed('cancel')) {
+      if (inp.pressed('confirm')) {
+        this.shown = this.total;
+        this.appear = 1;
+      }
+    } else if (this.pageDrawn && (inp.pressed('confirm') || inp.pressed('cancel'))) {
       this.game.audio.sfx('cursor');
+      const next = this.start + this.page.length;
+      if (next < this.lines.length) {
+        this.setPage(next);
+        return;
+      }
       this.game.pop(this);
       this.done();
     }
   }
 
-  draw(ctx: CanvasRenderingContext2D) {
-    const bx = 60,
-      bw = W - 120,
-      bh = 176,
-      by = H - bh - 24 + (1 - this.appear) * 20;
-    ctx.globalAlpha = this.appear;
+  draw(ctx: CanvasRenderingContext2D, asPrompt = false) {
+    const { margin: bx, padding: padL, height: bh, bottom, size } = MESSAGE;
+    const appear = asPrompt ? 1 : this.appear;
+    const bw = W - 2 * bx;
+    const by = H - bh - bottom + (1 - appear) * 20;
+    ctx.globalAlpha = appear;
     if (this.o.portrait) {
       const ph = 430;
       const px = this.o.right ? W - 250 : 250;
       this.game.art.drawPortrait(ctx, this.o.portrait, this.o.expr ?? 'normal', px, by + 40, ph, !!this.o.right);
     }
     drawWindow(ctx, bx, by, bw, bh, 0.94);
-    const size = 27;
-    const padL = 36;
-    if (!this.lines.length) {
-      this.lines = wrapText(ctx, this.text, bw - padL * 2, size);
-      this.total = this.lines.reduce((s, l) => s + Array.from(l).length, 0);
-    }
     if (this.o.speaker) {
       setFont(ctx, 24, true);
       const nw = ctx.measureText(this.o.speaker).width + 44;
@@ -372,14 +394,17 @@ export class MessageScene implements Scene {
     }
     let left = Math.floor(this.shown);
     let y = by + 30;
-    for (const line of this.lines) {
+    for (const chars of this.page) {
       if (left <= 0) break;
-      const chars = Array.from(line);
       drawText(ctx, chars.slice(0, left).join(''), bx + padL, y, { size });
       left -= chars.length;
       y += size + 14;
     }
-    if (this.shown >= this.total && Math.sin(this.game.time * 6) > -0.3) drawText(ctx, '▼', bx + bw - 44, by + bh - 34, { size: 18, color: COL.accent });
+    // 多次逻辑更新可能只画一帧。当前页完整显示过才能继续。
+    if (!asPrompt && this.shown >= this.total && this.appear > 0) {
+      this.pageDrawn = true;
+      if (Math.sin(this.game.time * 6) > -0.3) drawText(ctx, '▼', bx + bw - 44, by + bh - 34, { size: 18, color: COL.accent });
+    }
     ctx.globalAlpha = 1;
   }
 }
@@ -387,18 +412,31 @@ export class MessageScene implements Scene {
 /** 选项框，浮在对话框上方 */
 export class ChoiceScene extends UIScene {
   readonly result: Promise<number>;
-  constructor(game: Game, options: string[], cancelable = false) {
+  private drawn = false;
+  constructor(game: Game, options: string[], cancelable = false, private prompt?: MessageScene) {
     super(game);
+    game.ctx.save();
     setFont(game.ctx, 24);
     const w = Math.max(220, ...options.map((o) => game.ctx.measureText(o).width + 90));
-    const list = this.open({ x: W - 60 - w - 20, y: H - 176 - 24 - (options.length * 44 + 28) - 16, w, items: options.map((label) => ({ label })), cancelable });
+    game.ctx.restore();
+    const rows = Math.min(options.length, 9);
+    const list = this.open({
+      x: W - MESSAGE.margin - w - 20,
+      y: H - MESSAGE.height - MESSAGE.bottom - (rows * 44 + 28) - 46,
+      w, rows, items: options.map((label) => ({ label })), cancelable,
+    });
     this.result = list.wait().then((i) => {
       game.pop(this);
       return i;
     });
   }
+  update(dt: number) {
+    if (this.drawn) super.update(dt);
+  }
   draw(ctx: CanvasRenderingContext2D) {
+    this.prompt?.draw(ctx, true);
     this.drawWidgets(ctx);
+    this.drawn = true;
   }
 }
 

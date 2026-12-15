@@ -2,12 +2,17 @@
 
 需要让居民、商店和角色随世界时间演化时，请参阅[动态世界接入指南](WORLD.md)。`WorldSession` 管理玩家行动和回执，`projectLocation` 把世界中的地点转换为下面使用的 `MapDef`。
 
-引擎只认一个对象：`GameDef`（定义在 `src/engine/types.ts`）。换一个游戏，就是换一份 `GameDef`。
+在宿主中构造 `GameDef` 并传给 `Game`。本页示例使用源码目录 `src/` 作为相对路径起点，打包使用时可把 `./engine` 改为 `tide-engine`。
 
 ```ts
-const g = new Game(def, document.getElementById('stage')!);
-g.reset(new TitleScene(g));
-g.start();
+import { Game, TitleScene, type GameDef } from './engine';
+
+export function start(def: GameDef, mount: HTMLElement) {
+  const g = new Game(def, mount);
+  g.reset(new TitleScene(g));
+  g.start();
+  return g;
+}
 ```
 
 ## GameDef
@@ -74,9 +79,10 @@ g.start();
 
 - 每回合先给全队下指令，再按速度（带 ±15% 浮动）结算；防御最先生效。
 - 伤害：物理 `(攻 − 防/2) × 威力`，法术 `(魔攻 − 魔防/2) × 威力`，再乘 0.9~1.1 的浮动。弱点 ×1.5，抵抗 ×0.5，物理有 8% 会心 ×1.5，防御中 ×0.5。
-- 状态：中毒（每回合 6% 最大生命）、麻痹（跳过一次行动）、攻防升降。
-- 合体技：配方里的技能在同一回合被不同角色选中时，由其中先出手的人发动，其余人的行动被合并；各自消耗自己那一招的魔力。首次发动会记入手册，之后选技能时有 ✦ 提示。
-- 敌人 AI：从 `skills` 里按权重随机，可用 `minTurn`、`hpBelow` 限定条件；`'_attack'` 是普通攻击。`actions` 设每回合行动次数，`enrage` 设低血量后的行动次数与提示语。
+- 中毒从施放当回合末开始扣除最大生命的 6%。攻防升降立即生效，持续时间从下回合开始扣减。麻痹按阻止行动的回合计数，狂暴首领在该回合剩余的多次行动都会跳过。若该回合已经行动完毕，麻痹保留到下一回合。
+- 合体技由配方中最先出手的角色发动，参与者各自支付所选技能的魔力。合体会替换治疗、复活或净化效果时，默认分别出招，玩家可以确认合体。首次发动会记入手册，之后选技能时有 ✦ 提示。
+- 敌人 AI 从灵能足够的技能里按权重随机选择，可用 `minTurn`、`hpBelow` 限定条件。`'_attack'` 是普通攻击。`actions` 设每回合行动次数，`enrage` 设低血量后的行动次数与提示语。
+- 胜利或逃跑后，倒下的队员保持 0 生命。可在地图上使用复活道具或技能，也可以由宿主调用 healAll 统一恢复。
 
 ## 音乐 TrackDef
 
@@ -84,11 +90,12 @@ g.start();
 
 ## 美术 ArtProvider
 
-引擎只调这七个方法，不关心图是怎么来的：
+宿主提供绘图方法，按逻辑像素设置显示尺寸。
 
 | 方法 | 锚点与尺寸 |
 | --- | --- |
-| `tile(id, variant, frame)` | 返回一张图。地面画成 48×48；物件按图片宽高的一半作为逻辑尺寸，底边对齐格子底边 |
+| `tile(id, variant, frame)` | 返回一张图。地面画成 48×48；物件缺省按图片宽高除以 ART_SCALE 作为逻辑尺寸，底边对齐格子底边 |
+| `objectSize(id)`（可选） | 返回逻辑尺寸 `{width, height}`，更换高分辨率贴图时保持占地不变 |
 | `drawProp(ctx, id, x, y, w, h, t)` | (x, y) 是占地左上角，w×h 是占地像素 |
 | `drawSprite(ctx, id, x, y, dir, frame, scale)` | (x, y) 是脚底中点；frame 0 站立、1/2 迈步 |
 | `drawPortrait(ctx, id, expr, x, y, h, flip)` | (x, y) 是底边中点，h 是显示高度 |
@@ -96,36 +103,53 @@ g.start();
 | `drawBackground(ctx, id, t, w, h)` | 铺满 w×h |
 | `drawPanel(ctx, id, x, y, w, h, t)` | 铺满给定矩形（引擎已做裁剪） |
 
-本仓库的实现是「代码绘制的占位版本 + `src/assets/` 里的图片覆盖」，见 `src/game/art/images.ts`。
+素材加载由宿主实现。建议为异步加载设置超时和缺帧替代。
 
 ## 场景
 
-`Game` 维护一个场景栈，只更新最上面的场景，从最上面的不透明场景开始往上绘制。自带的场景：`TitleScene`、`MapScene`、`MessageScene`、`ChoiceScene`、`BattleScene`、`MenuScene`、`ShopScene`、`PanelScene`、`GameOverScene`。要加新界面，继承 `UIScene`（带列表控件栈）或直接实现 `Scene` 接口。
+`Game` 只对栈顶场景调用 `update`，从最上面的不透明场景开始往上绘制。被覆盖的场景可通过 `updateCovered(dt)` 推进环境表现。例如打开对话后，已起步的 NPC 可以走完当前一步，地名横幅继续计时。继承 `MapScene` 时可覆盖 `openMenu()` 来处理取消键和鼠标右键。
 
-`game.wait(sec)` 和 `game.tween(sec, fn)` 返回 Promise，由游戏时钟驱动，写演出时直接 `await`。
+自带的场景包括 `TitleScene`、`MapScene`、`MessageScene`、`ChoiceScene`、`BattleScene`、`MenuScene`、`ShopScene`、`PanelScene` 和 `GameOverScene`。添加新界面时可直接实现 `Scene` 接口，也可继承带列表控件栈的 `UIScene`。
+
+```ts
+import { UIScene } from './engine';
+
+export class QuestScene extends UIScene {
+  draw(ctx: CanvasRenderingContext2D) {
+    this.drawWidgets(ctx);
+  }
+}
+```
+
+`game.wait(sec)` 和 `game.tween(sec, fn)` 返回 Promise，由游戏时钟驱动，写演出时直接 `await`。地图上的对话、菜单和回合战斗都计入游玩时长。实时场景通过 `ownsPlayTime` 接管计时，只累计实际执行的逻辑步，暂停期间不计时。页面隐藏时主循环停止推进，返回页面后不会补算后台时间。
 
 ## 实时动作与委托
 
-地图脚本仍可调用 `await api.battle(...)` 进入原有队伍回合战斗。新的 `api.action` 用于需要逐帧判定的战斗与挑战，两者可在同一个事件里顺序执行。完整用例见 [逐浪采晶](../src/game/surf.ts)。
+地图脚本仍可调用 `await api.battle(...)` 进入原有队伍回合战斗。新的 `api.action` 用于需要逐帧判定的战斗与挑战，两者可在同一个事件里顺序执行。
 
 ```ts
-const out = await api.action<'win' | 'lose'>(() => {
-  let t = 0;
-  return {
-    step(dt, keys) {
-      t += dt;
-      if (keys.pressed('dodge')) return 'win';
-      if (t >= 3) return 'lose';
-    },
-    draw(ctx) {
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '32px sans-serif';
-      ctx.fillText('按空格闪避  ' + (3 - t).toFixed(1), 420, 380);
-    }
-  };
-}, { hz: 60, canEscape: true });
-if (out === 'aborted') return;
-if (out === 'win') await api.say('通过！');
+import type { ScriptAPI } from './engine';
+
+export async function dodgeTrial(api: ScriptAPI) {
+  const out = await api.action<'win' | 'lose'>(() => {
+    let t = 0;
+    return {
+      step(dt, keys) {
+        t += dt;
+        if (keys.pressed('dodge')) return 'win';
+        if (t >= 3) return 'lose';
+        return undefined;
+      },
+      draw(ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '32px sans-serif';
+        ctx.fillText('按空格闪避  ' + (3 - t).toFixed(1), 420, 380);
+      }
+    };
+  }, { hz: 60, canEscape: true });
+  if (out === 'aborted' || out === 'escape') return;
+  if (out === 'win') await api.say('通过！');
+}
 ```
 
 - 逻辑步长默认 60 Hz，可设 30 至 240 Hz。调用方在 `step` 里推进状态。绘制只读取状态，使用 1280 × 720 的逻辑坐标。掉帧时单次最多追赶 250 毫秒。
@@ -138,20 +162,21 @@ if (out === 'win') await api.say('通过！');
 `GameState.field` 保存可序列化的委托、选择、货币、素材、伙伴、技能与装备等级。读旧档时从空状态初始化。实时场景的帧计数、按键和 Promise 均不入档。存档点由宿主游戏管理。委托进度、奖励和击杀记录应一次保存，防止只恢复其中一项。
 
 ```ts
-import { TideField as F } from './engine/field';
-const s = api.state;
-s.field = F.accept(s.field, 'supply', 2).state;
-// 每次事件完成后更新一次
-s.field = F.progress(s.field, 'supply', 1).state;
-const r = F.claim(s.field, 'supply', { shards: 2, flags: { gate: true } });
-if (r.ok) s.field = r.state;
+import { TideField as F, type ScriptAPI } from './engine';
+
+// 每次交付一份补给调用一次。完成两次后，发放一次奖励。
+export function deliverSupply(api: ScriptAPI) {
+  const s = api.state;
+  s.field = F.accept(s.field, 'supply', 2).state;
+  s.field = F.progress(s.field, 'supply', 1).state;
+  const r = F.claim(s.field, 'supply', { shards: 2, flags: { gate: true } });
+  if (r.ok) s.field = r.state;
+}
 ```
 
 所有变更返回 `{ok, state, reason}`。失败保持原状态，成功后由宿主接收新的 state。已经领取的任务不能再次领取。`trade` 对两种资源作整体扣款与入账，余额不足、非法数值或超过 999999 会整笔拒绝。`choose` 为同一事件锁定唯一选项。`deploy` 只能选择已招募的伙伴，空串表示召回。`upgrade` 按宿主给定的装备标识扣费和升阶，默认上限三级。物品所有权、不同游戏的属性倍率由宿主校验。字段内的 coins 与原游戏的 gold 分开，逐浪采晶用领取标记控制原游戏金币发放。
 
+
 ### 构建与测试
 
-`npm run test:core` 会运行项目类型检查、动作测试、委托测试，并对比独立脚本与 TypeScript 模块的行为。其他 Canvas 游戏可在构建时引入 `npm run build:field` 生成的 `dist-field/tide-field.js`。其余常量封装在闭包内，对外只提供 TideField。
-
-装好 Playwright 与 Chromium 后运行 `npm run build`、`npm run test:smoke` 和 `npm run test:surf`。可用 CHROME_PATH 指向已有的浏览器。也可使用 `node tests/surf.mjs 路径` 验证指定的单文件版本。浏览器测试用逻辑帧推进，从开场走到码头，覆盖撤离、失败、成功、存读档、重玩和回合制战斗返回。
-
+运行 `npm test` 编译库、校验本页示例并执行回归。正常存档写入失败后，本次会话优先读取内存中的最新进度。同一槽位写回成功后恢复读取持久化数据。关闭标签页会丢失仍未落盘的临时进度。

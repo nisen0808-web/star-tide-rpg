@@ -5,7 +5,7 @@ import { W, H } from './game';
 import type { MapScene } from './map';
 import type { ItemDef, SkillDef } from './types';
 import { COL, UIScene, drawBar, drawFace, drawText, drawWindow, wrapText, type ListItem, type ListWidget } from './ui';
-import { EQUIP_SLOTS, SLOT_NAMES, STAT_KEYS, canEquip, expToNext, formatTime, saveGame, saveSettings, statsOf, type EquipSlot, type Member } from './state';
+import { EQUIP_SLOTS, SLOT_NAMES, STAT_KEYS, canEquip, expToNext, formatTime, inspectSlot, saveGame, saveSettings, statsOf, type EquipSlot, type Member } from './state';
 import { TitleScene, slotItems } from './scenes';
 
 type View = 'main' | 'items' | 'skills' | 'equip' | 'status' | 'combo' | 'save' | 'settings';
@@ -113,7 +113,7 @@ export class MenuScene extends UIScene {
     const st = statsOf(this.game.def, m);
     let used = false;
     if (it.revive && m.hp <= 0) {
-      m.hp = Math.round(st.hp * 0.4);
+      m.hp = Math.max(1, Math.round(st.hp * 0.4));
       used = true;
     }
     if (it.heal && m.hp > 0 && m.hp < st.hp) {
@@ -161,6 +161,7 @@ export class MenuScene extends UIScene {
   // ---------- 技能 ----------
 
   private castField(s: SkillDef, user: Member, target: Member): boolean {
+    if (!s.field || user.hp <= 0 || user.mp < s.cost) return false;
     const def = this.game.def;
     const us = statsOf(def, user);
     const targets = s.target === 'allies' ? this.party : [target];
@@ -201,7 +202,7 @@ export class MenuScene extends UIScene {
         const s = def.skills[m.skills[i]];
         if (!s.field || m.mp < s.cost || m.hp <= 0) {
           this.game.audio.sfx('error');
-          this.flash(!s.field ? '只能在战斗中使用。' : `${this.game.terms.mp}不足。`);
+          this.flash(m.hp <= 0 ? '倒下的队员无法施放技能。' : !s.field ? '只能在战斗中使用。' : `${this.game.terms.mp}不足。`);
           continue;
         }
         for (;;) {
@@ -289,14 +290,26 @@ export class MenuScene extends UIScene {
 
   private async saveView() {
     this.view = 'save';
-    this.desc = '把现在的进度写进潮标。记录保存在这台设备的浏览器里。';
+    this.desc = '选择存档位置。记录保存在这台设备的浏览器里。';
+    let start = 0;
     for (;;) {
       const slots = slotItems(this.game);
-      const i = await this.pick({ x: 290, y: 40, w: 950, title: '记录进度', items: slots.map((s) => ({ label: s.label, right: s.right })), rowH: 56 });
+      const i = await this.pick({ x: 290, y: 40, w: 950, title: '记录进度', items: slots.map((s) => ({ label: s.label, right: s.right })), rowH: 56, start });
       if (i < 0) return;
+      start = i;
+      const current = inspectSlot(this.game.def, i);
+      if (current.occupied) {
+        this.toastT = 0;
+        const confirm = await this.pick({
+          x: W / 2 - 230, y: 270, w: 460,
+          title: current.info ? `确定覆盖记录 ${i + 1} 吗？` : `记录 ${i + 1} 无法读取，仍要覆盖吗？`,
+          items: [{ label: '保留原记录' }, { label: '覆盖记录', color: COL.bad }],
+        });
+        if (confirm !== 1) continue;
+      }
       const ok = saveGame(this.game.def, this.game.state, i);
-      this.game.audio.sfx('save');
-      this.flash(ok ? `已写入记录 ${i + 1}。` : '浏览器不允许保存，本次记录只在关闭页面前有效。');
+      this.game.audio.sfx(ok ? 'save' : 'error');
+      this.flash(ok ? `已写入记录 ${i + 1}。` : '未能写入本机，刷新或关闭本页前可临时读取。');
     }
   }
 

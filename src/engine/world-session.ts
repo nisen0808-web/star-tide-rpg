@@ -28,6 +28,19 @@ export function browserJournal(storage:Storage, scope:string):WorldJournal {
 
 export type Settlement = {type:string; receipt:WorldReceipt; view:WorldView; success:boolean};
 
+// Local games may be hosted over LAN HTTP. randomUUID is secure-context
+// only, whereas getRandomValues is also available on these origins.
+function commandId() {
+  const rng = globalThis.crypto;
+  if (typeof rng?.randomUUID === 'function') return 'tide-' + rng.randomUUID();
+  if (typeof rng?.getRandomValues !== 'function') throw Error('random_unavailable');
+  const bytes = rng.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
+  return 'tide-' + [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+
 /** Serialize commands, retain unresolved requests, and project only committed state.
  * Supply a separate journal for each backend, world and player. */
 export class WorldSession {
@@ -59,7 +72,7 @@ export class WorldSession {
   }
   async act(type:string, payload:Record<string,unknown> = {}):Promise<Settlement> {
     if (this.busy || this.pending) throw Error('pending_command');
-    const id = 'tide-' + crypto.randomUUID();
+    const id = commandId();
     this.remember({id, type, payload:structuredClone(payload)});
     return this.resolve(true);
   }

@@ -31,16 +31,23 @@ export class Input {
   private held = new Map<Action, number>();
   private edge = new Set<Action>();
   private rep = new Set<Action>();
-  /** 任意按键或点击后触发一次，用来解锁浏览器的音频 */
+  /** 首次游戏输入，兼容一次性初始化。 */
   onFirstGesture: (() => void) | null = null;
+  /** 真实用户手势。音频被系统再次挂起时仍需要这个机会恢复。 */
+  onGesture: (() => void) | null = null;
 
   constructor(target: Window) {
+    // 捕获阶段也能收到由场景 onTap 或触屏控件消费的点击。
+    target.addEventListener('pointerdown', () => this.onGesture?.(), true);
+    target.addEventListener('pointerup', (e) => {
+      if (e.pointerType === 'touch') this.onGesture?.();
+    }, true);
     target.addEventListener('keydown', (e) => {
       if (e.metaKey || e.altKey || e.ctrlKey) return;
+      if (!e.repeat) this.onGesture?.();
       const a = this.map[e.code];
       if (!a) return;
       e.preventDefault();
-      this.gesture();
       if (!e.repeat) this.press(a, e.code);
     });
     target.addEventListener('keyup', (e) => {

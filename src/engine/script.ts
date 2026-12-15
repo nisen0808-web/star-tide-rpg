@@ -13,6 +13,8 @@ import { runAction, type ActionController, type ActionOptions, type ActionResult
 import { PanelScene, GameOverScene } from './scenes';
 
 export class ScriptAPI {
+  private lastMessage?: { scene: MessageScene; time: number };
+
   constructor(
     public game: Game,
     public scene: MapScene,
@@ -34,6 +36,7 @@ export class ScriptAPI {
     const m = new MessageScene(this.game, text, o);
     this.game.push(m);
     await m.finished;
+    this.lastMessage = { scene: m, time: this.game.time };
   }
   /** 以队伍角色的身份说话，自动带上名字和立绘 */
   async talk(actorId: string, text: string, expr = 'normal', right = false) {
@@ -41,7 +44,10 @@ export class ScriptAPI {
     await this.say(text, { speaker: a.name, portrait: a.portrait, expr, right });
   }
   async choice(options: string[], cancelable = false): Promise<number> {
-    const c = new ChoiceScene(this.game, options, cancelable);
+    // 仅保留紧接在 say / talk 后的问题，不带入下一次交互。
+    const prompt = this.lastMessage?.time === this.game.time ? this.lastMessage.scene : undefined;
+    this.lastMessage = undefined;
+    const c = new ChoiceScene(this.game, options, cancelable, prompt);
     this.game.push(c);
     return c.result;
   }

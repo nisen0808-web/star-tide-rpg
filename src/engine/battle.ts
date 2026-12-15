@@ -1,5 +1,5 @@
 // 潮汐引擎 · 回合制战斗
-// 每回合先给全队下指令，再按速度结算。同一回合里不同角色选中的技能如果凑成配方，会合并成「共鸣技」。
+// 每回合先给全队下指令，再按速度结算。合并成「合体技」会取消治疗时，先由玩家决定。
 
 import type { Game } from './game';
 import { W, H } from './game';
@@ -30,6 +30,8 @@ interface Fighter {
   mp: number;
   hpShown: number;
   status: Partial<Record<StatusId, number>>;
+  /** 本回合已因麻痹无法行动。多次出手只结算一次麻痹。 */
+  blockedByStun?: boolean;
   guard: boolean;
   x: number;
   y: number;
@@ -48,6 +50,8 @@ interface Action {
   target?: Fighter;
   order: number;
   done?: boolean;
+  /** 只对本次选择生效。撤回最后一位参与者的指令也会撤回确认。 */
+  confirmedCombo?: string;
 }
 
 interface Popup {
@@ -116,7 +120,6 @@ export class BattleScene extends UIScene {
   private flashA = 0;
   private shakeT = 0;
   private queue: Action[] = [];
-  private pendingSkills: { user: Fighter; skill: string }[] = [];
   private newCombos: ComboDef[] = [];
   private enraged = new Set<Fighter>();
 
@@ -238,7 +241,13 @@ export class BattleScene extends UIScene {
             await this.say(en.message ?? `${e.name} 狂暴了！`, 1.2);
           }
         }
-        for (let i = 0; i < n; i++) actions.push(this.enemyAction(e, round));
+        // 同一敌人的多次行动共享本轮预算，实际出手时才扣费。
+        let availableMp = e.mp;
+        for (let i = 0; i < n; i++) {
+          const action = this.enemyAction(e, round, availableMp);
+          availableMp -= action.skill!.cost;
+          actions.push(action);
+        }
       }
       for (const a of actions) a.order = a.type === 'guard' ? 9999 : a.user.max.spd * this.game.rng.range(0.85, 1.15);
       actions.sort((a, b) => b.order - a.order);
@@ -256,8 +265,9 @@ export class BattleScene extends UIScene {
   }
 
   private checkEnd(): BattleResult | null {
-    if (!this.alive(this.enemies).length) return 'win';
+    // 回合末中毒可能让双方同时全灭，不能带着全员倒下的队伍回到地图。
     if (!this.alive(this.party).length) return 'lose';
+    if (!this.alive(this.enemies).length) return 'win';
     return null;
   }
 
@@ -267,7 +277,6 @@ export class BattleScene extends UIScene {
     const acts: (Action | null)[] = this.party.map(() => null);
     const order = this.party.map((_, i) => i).filter((i) => this.party[i].hp > 0);
     let k = 0;
-    this.pendingSkills = [];
     while (k < order.length) {
       const f = this.party[order[k]];
       if (f.status.stun) {
@@ -277,8 +286,7 @@ export class BattleScene extends UIScene {
       }
       this.current = f;
       this.banner = '';
-      this.pendingSkills = acts.filter((a): a is Action => !!a && a.type === 'skill').map((a) => ({ user: a.user, skill: a.skill!.id }));
-      const a = await this.commandFor(f, k === 0, acts);
+      const a = await this.commandFor(f, !acts.some((act) => act && act.type !== 'skip'), acts);
       if (a === 'flee') {
         this.current = null;
         return 'flee';
@@ -317,7 +325,7 @@ export class BattleScene extends UIScene {
           const t = await this.pickTarget(this.alive(this.enemies), false);
           if (t) return { user: f, type: 'attack', skill: ATTACK, target: t, order: 0 };
         } else if (c === 1) {
-          const a = await this.pickSkill(f);
+          const a = await this.pickSkill(f, planned);
           if (a) return a;
         } else if (c === 2) {
           const a = await this.pickItem(f, planned);
@@ -330,18 +338,20 @@ export class BattleScene extends UIScene {
     }
   }
 
-  /** 这个技能和本回合前面的人选的技能能否凑成已知的共鸣技 */
-  private resonates(f: Fighter, skillId: string): ComboDef | null {
-    const picked = [...this.pendingSkills.filter((p) => p.user !== f).map((p) => p.skill), skillId];
-    for (const c of this.game.def.combos) if (c.needs.includes(skillId) && c.needs.every((n) => picked.includes(n)) && this.game.state.combos.includes(c.id)) return c;
-    return null;
+  /** 合体技取代治疗、复活或净化时，不能默认牺牲这些效果。 */
+  private replacedRecovery(combo: ComboDef) {
+    return combo.needs.map((id) => this.game.def.skills[id]).find((s) =>
+      (s.kind === 'heal' || s.kind === 'revive' || s.kind === 'cure') && s.kind !== combo.result.kind);
   }
 
-  private async pickSkill(f: Fighter): Promise<Action | null> {
+  private async pickSkill(f: Fighter, planned: readonly (Action | null)[]): Promise<Action | null> {
     const def = this.game.def;
     const skills = f.skills.map((id) => def.skills[id]);
-    const items: ListItem[] = skills.map((s) => {
-      const combo = this.resonates(f, s.id);
+    const pending = planned.filter((a): a is Action => a?.type === 'skill');
+    const choices = skills.map((skill) => this.findCombo({ user: f, type: 'skill', skill, order: 0 }, pending)?.combo);
+    const items: ListItem[] = skills.map((s, i) => {
+      const preview = choices[i];
+      const combo = preview && this.game.state.combos.includes(preview.id) ? preview : undefined;
       return { label: (combo ? '✦ ' : '') + s.name, right: `${s.cost}`, disabled: f.mp < s.cost, desc: s.desc + (combo ? `　✦ 可引发${this.game.terms.combo}「${combo.name}」` : ''), color: combo ? COL.gold : undefined };
     });
     const list = this.open({ x: 262, y: 444, w: 360, title: `技能　${this.game.terms.mp} ${f.mp}/${f.max.mp}`, items, rows: 4, onMove: (i) => (this.help = items[i]?.desc ?? '') });
@@ -351,7 +361,23 @@ export class BattleScene extends UIScene {
         if (i < 0) return null;
         const s = skills[i];
         const t = await this.pickTargetFor(f, s);
-        if (t !== null) return { user: f, type: 'skill', skill: s, target: t ?? undefined, order: 0 };
+        if (t === null) continue;
+        const action: Action = { user: f, type: 'skill', skill: s, target: t, order: 0 };
+        const combo = choices[i];
+        const recovery = combo && this.replacedRecovery(combo);
+        if (combo && recovery) {
+          this.help = combo.desc;
+          const answer = await this.pick({
+            x: 354, y: 232, w: 572, title: `发动${this.game.terms.combo}「${combo.name}」？`,
+            items: [
+              { label: `分别出招，保留「${recovery.name}」` },
+              { label: `发动「${combo.name}」，放弃「${recovery.name}」` },
+            ],
+          });
+          if (answer < 0) continue;
+          if (answer === 1) action.confirmedCombo = combo.id;
+        }
+        return action;
       }
     } finally {
       this.close(list);
@@ -423,9 +449,11 @@ export class BattleScene extends UIScene {
 
   // ---------- 敌人 AI ----------
 
-  private enemyAction(e: Fighter, round: number): Action {
+  private enemyAction(e: Fighter, round: number, availableMp = e.mp): Action {
     const def = this.game.def;
-    const pool = e.def!.skills.filter((s) => (s.minTurn ?? 0) <= round && (s.hpBelow === undefined || e.hp / e.max.hp <= s.hpBelow));
+    const pool = e.def!.skills.filter((s) =>
+      (s.minTurn ?? 0) <= round && (s.hpBelow === undefined || e.hp / e.max.hp <= s.hpBelow)
+      && (s.skill === '_attack' || def.skills[s.skill]?.cost <= availableMp));
     const pickDef = pool.length ? this.game.rng.weighted(pool) : { skill: '_attack', weight: 1 };
     const skill = pickDef.skill === '_attack' ? ENEMY_ATTACK : def.skills[pickDef.skill];
     const targets = this.alive(this.party);
@@ -434,7 +462,8 @@ export class BattleScene extends UIScene {
 
   // ---------- 结算 ----------
 
-  private findCombo(a: Action): { combo: ComboDef; partners: Action[] } | null {
+  /** 传入已选指令时预览配方；实际结算时重新核对付费能力、状态及玩家确认。 */
+  private findCombo(a: Action, planned?: readonly Action[]): { combo: ComboDef; partners: Action[] } | null {
     if (a.user.enemy || a.type !== 'skill' || !a.skill || a.user.mp < a.skill.cost) return null;
     // 需要人数多的配方优先
     const combos = [...this.game.def.combos].sort((x, y) => y.needs.length - x.needs.length);
@@ -446,14 +475,16 @@ export class BattleScene extends UIScene {
       const partners: Action[] = [];
       let ok = true;
       for (const need of needs) {
-        const p = this.queue.find((q) => q !== a && !q.done && !partners.includes(q) && !q.user.enemy && q.type === 'skill' && q.skill?.id === need && q.user.hp > 0 && !q.user.status.stun && q.user.mp >= q.skill.cost);
+        const p = (planned ?? this.queue).find((q) => q.user !== a.user && !q.done && !partners.includes(q) && !q.user.enemy && q.type === 'skill' && q.skill?.id === need && q.user.hp > 0 && !q.user.status.stun && q.user.mp >= q.skill.cost);
         if (!p) {
           ok = false;
           break;
         }
         partners.push(p);
       }
-      if (ok) return { combo, partners };
+      if (!ok) continue;
+      if (!planned && this.replacedRecovery(combo) && ![a, ...partners].some((p) => p.confirmedCombo === combo.id)) continue;
+      return { combo, partners };
     }
     return null;
   }
@@ -498,7 +529,8 @@ export class BattleScene extends UIScene {
     const g = this.game;
     if (u.hp <= 0) return;
     if (u.status.stun) {
-      delete u.status.stun;
+      if (u.blockedByStun) return;
+      u.blockedByStun = true;
       await this.say(`${u.name} 麻痹了，动弹不得！`, 0.7);
       return;
     }
@@ -556,7 +588,7 @@ export class BattleScene extends UIScene {
     const found = this.findCombo(a);
     const combo = found?.combo;
     const skill = combo?.result ?? a.skill!;
-    // 前面行动可能已复活目标。确认仍有可作用对象，再消耗自己和共鸣队友的资源。
+    // 前面行动可能已复活目标。确认仍有可作用对象，再消耗自己和合体队友的资源。
     const targets = this.resolveTargets(u, skill, a.target);
     if (!targets.length) return;
     const users = [u];
@@ -658,8 +690,10 @@ export class BattleScene extends UIScene {
     }
     if (s.status && t.hp > 0) {
       if (rng.chance(s.status.chance)) {
-        // 麻痹要撑过回合末的递减，所以多记一回合
-        t.status[s.status.id] = s.status.turns + (s.status.id === 'stun' ? 1 : 0);
+        // 攻防增减益持续指定的完整回合。中毒当轮结算，麻痹只计算实际阻断行动的回合。
+        const { id, turns } = s.status;
+        if (id === 'stun') t.blockedByStun = false;
+        t.status[id] = turns + (id === 'poison' || id === 'stun' ? 0 : 1);
         const [lab, col] = STATUS_LABEL[s.status.id];
         this.popups.push({ x: t.x + 30, y: t.y - (t.enemy ? t.def!.size * 0.5 : 80), text: STATUS_NAME[s.status.id] ?? lab, color: col, t: -0.25, size: 24 });
       }
@@ -681,9 +715,11 @@ export class BattleScene extends UIScene {
         poisoned = true;
       }
       for (const k of Object.keys(f.status) as StatusId[]) {
+        if (k === 'stun' && !f.blockedByStun) continue;
         f.status[k]! -= 1;
         if (f.status[k]! <= 0) delete f.status[k];
       }
+      f.blockedByStun = false;
       if (f.hp <= 0) f.status = {};
     }
     if (poisoned) {
@@ -713,7 +749,7 @@ export class BattleScene extends UIScene {
           }
       for (const f of this.party) {
         const m = f.member!;
-        m.hp = Math.max(1, f.hp);
+        m.hp = f.hp;
         m.mp = f.mp;
         if (f.hp <= 0) continue;
         const res = addExp(def, m, exp);
@@ -730,7 +766,7 @@ export class BattleScene extends UIScene {
       }
     } else {
       for (const f of this.party) {
-        f.member!.hp = Math.max(r === 'lose' ? 0 : 1, f.hp);
+        f.member!.hp = f.hp;
         f.member!.mp = f.mp;
       }
       if (r === 'lose') {
@@ -958,7 +994,7 @@ export class BattleScene extends UIScene {
       drawText(ctx, `${Math.round(f.hpShown)}`, hx + 378, y + 1, { size: 24, bold: true, align: 'right', color: f.hp < f.max.hp * 0.3 ? COL.bad : COL.text });
       drawText(ctx, `/${f.max.hp}`, hx + 380, y + 8, { size: 16, color: COL.dim });
       drawBar(ctx, hx + 232, y + 34, 190, 9, f.hpShown / f.max.hp, f.hp < f.max.hp * 0.3 ? '#ff7a7a' : COL.hp);
-      // 灵能
+      // MP
       drawText(ctx, this.game.terms.mp, hx + 440, y + 6, { size: 16, color: COL.dim });
       drawText(ctx, `${f.mp}`, hx + 540, y + 1, { size: 24, bold: true, align: 'right' });
       drawText(ctx, `/${f.max.mp}`, hx + 542, y + 8, { size: 16, color: COL.dim });

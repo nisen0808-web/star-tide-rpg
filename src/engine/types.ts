@@ -154,6 +154,8 @@ export interface PanelDef {
 /** 美术提供者：引擎只调接口，不关心画是代码画的还是图片 */
 export interface ArtProvider {
   tile(id: string, variant: number, frame: number): CanvasImageSource | null;
+  /** 物件图块的逻辑尺寸，与贴图分辨率无关。省略时兼容旧版按画布像素与 ART_SCALE 换算。 */
+  objectSize?(id: string): { width: number; height: number } | undefined;
   drawProp(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, w: number, h: number, t: number): void;
   /** 以脚底为锚点画行走图，frame: 0 站立 1/2 迈步 */
   drawSprite(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, dir: Dir, frame: number, scale?: number): void;

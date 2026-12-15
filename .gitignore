@@ -1,8 +1,7 @@
-node_modules
-dist
-dist-multi
+node_modules/
+dist/
+dist-field/
+.cache/
 *.log
+*.tgz
 .DS_Store
-dist-field
-dev-local
-dist-living
